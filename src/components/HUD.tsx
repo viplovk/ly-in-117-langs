@@ -3,7 +3,7 @@ import { TOTAL_INSTANCES, TOTAL_LANGUAGES } from '../data/languageData';
 import { ExperienceStage, useExperienceStore } from '../store/experienceStore';
 import { AudioController } from './AudioController';
 
-const STAGES: ExperienceStage[] = ['SCATTER', 'STEM', 'BLOOM', 'QUOTE'];
+const STAGES: ExperienceStage[] = ['SCATTER', 'FORM', 'BLOOM', 'QUOTE'];
 
 export function HUD() {
   const hasEntered = useExperienceStore((s) => s.hasEntered);
@@ -24,7 +24,7 @@ export function HUD() {
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-4 sm:p-6">
-      {/* Top Bar: Minimal Title Left + Audio/Replay Right (No JSON Drawer) */}
+      {/* Minimal Top Bar: Title Left + Audio & Replay Right */}
       <header className="flex items-start justify-between gap-4">
         <div className="pointer-events-auto select-none">
           <h1 className="text-xs sm:text-sm font-medium tracking-[0.26em] text-[#f5f3f7] uppercase whitespace-nowrap">
@@ -50,7 +50,7 @@ export function HUD() {
         </div>
       </header>
 
-      {/* Bottom Area: Phrase Inspection Label + Timeline Stage Controls */}
+      {/* Bottom Area: Phrase Label + SCATTER | FORM | BLOOM | QUOTE */}
       <div className="flex flex-col items-center gap-3">
         {activePhrase && (
           <div className="pointer-events-auto flex items-center gap-3 rounded-lg border border-white/12 bg-[#0a0a10]/92 px-4 py-2.5 shadow-xl max-w-[92vw]">

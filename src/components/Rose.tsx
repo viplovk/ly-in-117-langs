@@ -88,21 +88,20 @@ export function Rose() {
 
   useFrame(({ clock }) => {
     const t = clock.getElapsedTime();
+    const form = animationDriver.formProgress;
     const bloom = animationDriver.bloomProgress;
-    const scatter = animationDriver.scatterGlow;
 
     if (coreGlowRef.current) {
       const mat = coreGlowRef.current.material;
-      // Subtle distant pink glow during scatter, warm luminous heart during bloom
-      mat.opacity = 0.08 + scatter * 0.14 + bloom * 0.34;
-      const s = 2.6 + bloom * 2.8 + Math.sin(t * 0.9) * 0.18;
+      mat.opacity = 0.02 + form * 0.14 + bloom * 0.24;
+      const s = 1.9 + form * 0.8 + bloom * 2.4 + Math.sin(t * 0.9) * 0.15;
       coreGlowRef.current.scale.set(s, s, 1);
     }
 
     if (auraGlowRef.current) {
       const mat = auraGlowRef.current.material;
-      mat.opacity = 0.04 + bloom * 0.16;
-      const s = 5.5 + bloom * 4.2;
+      mat.opacity = 0.01 + form * 0.05 + bloom * 0.14;
+      const s = 4.2 + bloom * 3.8;
       auraGlowRef.current.scale.set(s, s, 1);
     }
 

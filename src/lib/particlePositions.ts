@@ -1,19 +1,22 @@
 import * as THREE from 'three';
-import { LANGUAGE_DATA, TOTAL_INSTANCES, TOTAL_LANGUAGES } from '../data/languageData';
-import { createSeededRng, generateRosePoints, ROSE_COUNTS, RosePartId } from './roseGeometry';
+import { LANGUAGE_DATA, TOTAL_LANGUAGES } from '../data/languageData';
+import { createSeededRng, generateRosePoints, RosePartId } from './roseGeometry';
 import { AtlasUVEntry } from './textureAtlas';
 
 export interface GenerativeParticleBuffers {
   count: number;
   scatterPos: Float32Array;
   scatterQuat: Float32Array;
-  stemPos: Float32Array; // Closed upright bud + assembled stem & leaves
-  stemQuat: Float32Array;
-  flowerPos: Float32Array; // Wide-open unfurled rose
-  flowerQuat: Float32Array;
+  budLocalPos: Float32Array;
+  budLocalQuat: Float32Array;
+  openLocalPos: Float32Array;
+  openLocalQuat: Float32Array;
+  pivotPos: Float32Array;
+  hingeAxisAngle: Float32Array;
+  timing: Float32Array; // [seed, baseScale, partKind (0=stem,1=leaves,2=sepals/petals), petalDelay]
+  bloomCtrl: Float32Array; // [petalDuration, layerOrder]
   colors: Float32Array;
   uvRects: Float32Array;
-  meta: Float32Array; // [seed, baseScale, partGroup (0=stem/leaf/sepal, 1=petal/cup), layerOrder]
   langIndices: Uint16Array;
   partIds: Uint8Array;
 }
@@ -25,13 +28,16 @@ export function buildParticleBuffers(uvEntries: AtlasUVEntry[]): GenerativeParti
 
   const scatterPos = new Float32Array(count * 3);
   const scatterQuat = new Float32Array(count * 4);
-  const stemPos = new Float32Array(count * 3);
-  const stemQuat = new Float32Array(count * 4);
-  const flowerPos = new Float32Array(count * 3);
-  const flowerQuat = new Float32Array(count * 4);
+  const budLocalPos = new Float32Array(count * 3);
+  const budLocalQuat = new Float32Array(count * 4);
+  const openLocalPos = new Float32Array(count * 3);
+  const openLocalQuat = new Float32Array(count * 4);
+  const pivotPos = new Float32Array(count * 3);
+  const hingeAxisAngle = new Float32Array(count * 4);
+  const timing = new Float32Array(count * 4);
+  const bloomCtrl = new Float32Array(count * 2);
   const colors = new Float32Array(count * 3);
   const uvRects = new Float32Array(count * 4);
-  const meta = new Float32Array(count * 4);
   const langIndices = new Uint16Array(count);
   const partIds = new Uint8Array(count);
 
@@ -41,6 +47,7 @@ export function buildParticleBuffers(uvEntries: AtlasUVEntry[]): GenerativeParti
 
   for (let i = 0; i < count; i++) {
     const pt = rosePoints[i];
+    const i2 = i * 2;
     const i3 = i * 3;
     const i4 = i * 4;
 
@@ -54,102 +61,99 @@ export function buildParticleBuffers(uvEntries: AtlasUVEntry[]): GenerativeParti
     uvRects[i4 + 2] = uv.uScale;
     uvRects[i4 + 3] = uv.vScale;
 
-    // 1. SCATTER POSITION — wide horizontal & radial streaks surrounding the glowing bud
-    const isBotanicalBase = pt.partId === 2 || pt.partId === 3 || pt.partId === 4;
+    // 1. SCATTER POSITION — deep 3D space surrounding the camera & future rose
     const angle = rng() * Math.PI * 2;
-    const horizSpread = 3.2 + Math.pow(rng(), 0.72) * 16.5;
+    const isNear = i % 6 === 0;
+    const r = isNear ? 2.0 + rng() * 7.5 : 5.5 + Math.pow(rng(), 0.72) * 18.0;
+    const phi = Math.acos(2 * rng() - 1);
 
-    if (isBotanicalBase) {
-      // Stem & leaf expressions gather from below and outward
-      scatterPos[i3] = pt.budPosition.x + Math.cos(angle) * (1.8 + rng() * 6.5);
-      scatterPos[i3 + 1] = pt.budPosition.y + (rng() - 0.5) * 3.5;
-      scatterPos[i3 + 2] = pt.budPosition.z + Math.sin(angle) * (1.8 + rng() * 6.5);
-    } else {
-      // Horizontal/radial streams flying inward toward the glowing rosebud center
-      scatterPos[i3] = Math.cos(angle) * horizSpread;
-      scatterPos[i3 + 1] = 1.4 + (rng() - 0.5) * 6.2;
-      scatterPos[i3 + 2] = Math.sin(angle) * horizSpread * 0.75 + (rng() < 0.16 ? 4.0 : 0);
-    }
+    scatterPos[i3] = r * Math.sin(phi) * Math.cos(thetaOffset(angle, i));
+    scatterPos[i3 + 1] = r * Math.cos(phi) * 0.75 + 0.6;
+    scatterPos[i3 + 2] = r * Math.sin(phi) * Math.sin(thetaOffset(angle, i)) + (isNear ? 3.8 : 0);
 
-    tmpEuler.set(
-      (rng() - 0.5) * 0.25,
-      (rng() - 0.5) * 0.45,
-      (rng() - 0.5) * 0.15
-    );
+    tmpEuler.set((rng() - 0.5) * 0.7, (rng() - 0.5) * Math.PI * 1.4, (rng() - 0.5) * 0.4);
     tmpQuat.setFromEuler(tmpEuler);
     scatterQuat[i4] = tmpQuat.x;
     scatterQuat[i4 + 1] = tmpQuat.y;
     scatterQuat[i4 + 2] = tmpQuat.z;
     scatterQuat[i4 + 3] = tmpQuat.w;
 
-    // 2. STEM / BUD STAGE — closed upright rosebud + assembled green stem & leaves
-    stemPos[i3] = pt.budPosition.x;
-    stemPos[i3 + 1] = pt.budPosition.y;
-    stemPos[i3 + 2] = pt.budPosition.z;
+    // 2. PIVOT & LOCAL CURVED SURFACES (BUD & OPEN)
+    pivotPos[i3] = pt.pivotPos.x;
+    pivotPos[i3 + 1] = pt.pivotPos.y;
+    pivotPos[i3 + 2] = pt.pivotPos.z;
 
-    stemQuat[i4] = pt.budQuaternion.x;
-    stemQuat[i4 + 1] = pt.budQuaternion.y;
-    stemQuat[i4 + 2] = pt.budQuaternion.z;
-    stemQuat[i4 + 3] = pt.budQuaternion.w;
+    hingeAxisAngle[i4] = pt.hingeAxis.x;
+    hingeAxisAngle[i4 + 1] = pt.hingeAxis.y;
+    hingeAxisAngle[i4 + 2] = pt.hingeAxis.z;
+    hingeAxisAngle[i4 + 3] = pt.hingeAngle;
 
-    // 3. BLOOM STAGE — petals unfold from closed bud into wide open rose
-    flowerPos[i3] = pt.openPosition.x;
-    flowerPos[i3 + 1] = pt.openPosition.y;
-    flowerPos[i3 + 2] = pt.openPosition.z;
+    budLocalPos[i3] = pt.budLocalPos.x;
+    budLocalPos[i3 + 1] = pt.budLocalPos.y;
+    budLocalPos[i3 + 2] = pt.budLocalPos.z;
 
-    flowerQuat[i4] = pt.openQuaternion.x;
-    flowerQuat[i4 + 1] = pt.openQuaternion.y;
-    flowerQuat[i4 + 2] = pt.openQuaternion.z;
-    flowerQuat[i4 + 3] = pt.openQuaternion.w;
+    budLocalQuat[i4] = pt.budLocalQuat.x;
+    budLocalQuat[i4 + 1] = pt.budLocalQuat.y;
+    budLocalQuat[i4 + 2] = pt.budLocalQuat.z;
+    budLocalQuat[i4 + 3] = pt.budLocalQuat.w;
 
-    // 4. COLOR & META
+    openLocalPos[i3] = pt.openLocalPos.x;
+    openLocalPos[i3 + 1] = pt.openLocalPos.y;
+    openLocalPos[i3 + 2] = pt.openLocalPos.z;
+
+    openLocalQuat[i4] = pt.openLocalQuat.x;
+    openLocalQuat[i4 + 1] = pt.openLocalQuat.y;
+    openLocalQuat[i4 + 2] = pt.openLocalQuat.z;
+    openLocalQuat[i4 + 3] = pt.openLocalQuat.w;
+
+    // 3. COLOR & TIMING
     colors[i3] = pt.color.r;
     colors[i3 + 1] = pt.color.g;
     colors[i3 + 2] = pt.color.b;
 
+    const partKind = pt.partId === 3 ? 0.0 : pt.partId === 4 ? 1.0 : 2.0;
     const textLenScale = THREE.MathUtils.clamp(
       0.86 + Math.min(18, LANGUAGE_DATA[langIdx].text.length) * 0.017,
       0.86,
       1.16
     );
 
-    meta[i4] = rng();
-    meta[i4 + 1] = 0.22 * pt.scaleWeight * textLenScale;
-    meta[i4 + 2] = isBotanicalBase ? 0.0 : 1.0;
-    meta[i4 + 3] = pt.layerOrder;
+    timing[i4] = rng(); // seed
+    timing[i4 + 1] = 0.215 * pt.scaleWeight * textLenScale; // baseScale
+    timing[i4 + 2] = partKind; // 0=stem, 1=leaves, 2=sepals/petals
+    timing[i4 + 3] = pt.petalDelay;
+
+    bloomCtrl[i2] = pt.petalDuration;
+    bloomCtrl[i2 + 1] = pt.layerOrder;
   }
 
   return {
     count,
     scatterPos,
     scatterQuat,
-    stemPos,
-    stemQuat,
-    flowerPos,
-    flowerQuat,
+    budLocalPos,
+    budLocalQuat,
+    openLocalPos,
+    openLocalQuat,
+    pivotPos,
+    hingeAxisAngle,
+    timing,
+    bloomCtrl,
     colors,
     uvRects,
-    meta,
     langIndices,
     partIds,
   };
 }
 
+function thetaOffset(angle: number, idx: number): number {
+  return angle + (idx % 11) * 0.03;
+}
+
 export const PART_LABELS: Record<RosePartId, string> = {
-  0: 'Inner Rosette Cup',
-  1: 'Layered Petals',
+  0: 'Inner Spiral Petals',
+  1: 'Layered Rose Petals',
   2: 'Calyx Sepals',
   3: 'Curved Stem',
-  4: 'Serrated Leaves',
+  4: 'Compound Rose Leaves',
 };
-
-export function getDistributionSummary() {
-  return {
-    total: TOTAL_INSTANCES,
-    centerCup: ROSE_COUNTS.centerCup,
-    petals: ROSE_COUNTS.petals,
-    sepals: ROSE_COUNTS.sepals,
-    stem: ROSE_COUNTS.stem,
-    leaves: ROSE_COUNTS.leaves,
-  };
-}

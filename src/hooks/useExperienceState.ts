@@ -3,8 +3,10 @@ import gsap from 'gsap';
 import { animationDriver, ExperienceStage, useExperienceStore } from '../store/experienceStore';
 
 /**
- * Orchestrates the 4-stage cinematic state machine matching the reference video:
- * SCATTER (combine streams) -> STEM (upright closed bud & stem) -> BLOOM (petals open) -> QUOTE
+ * Orchestrates the 5-phase cinematic timeline:
+ * Phase 1 (SCATTER) -> Phase 2 (FORM: stem -> leaves -> closed bud) ->
+ * Phase 3 & 4 (BLOOM: pivoted petals open layer by layer -> final bloom close-up) ->
+ * Phase 5 (QUOTE)
  */
 export function useExperienceTimeline() {
   const hasEntered = useExperienceStore((s) => s.hasEntered);
@@ -25,7 +27,7 @@ export function useExperienceTimeline() {
     manualTweenRef.current?.kill();
 
     if (reducedMotion) {
-      animationDriver.stemProgress = 1;
+      animationDriver.formProgress = 1;
       animationDriver.bloomProgress = 1;
       animationDriver.scatterGlow = 1;
       animationDriver.quoteOpacity = 1;
@@ -34,9 +36,9 @@ export function useExperienceTimeline() {
       return;
     }
 
-    animationDriver.stemProgress = 0;
+    animationDriver.formProgress = 0;
     animationDriver.bloomProgress = 0;
-    animationDriver.scatterGlow = 0.2;
+    animationDriver.scatterGlow = 0.14;
     animationDriver.quoteOpacity = 0;
     setStageProgress(0);
 
@@ -46,47 +48,47 @@ export function useExperienceTimeline() {
       },
     });
 
-    // STATE 01 — SCATTER -> COMBINING (0s -> 3.6s)
+    // PHASE 1 — SCATTER (0s -> 4.2s)
     tl.call(() => setStage('SCATTER', true), [], 0);
     tl.to(
       animationDriver,
       {
-        stemProgress: 0.45,
-        scatterGlow: 0.78,
-        duration: 3.6,
-        ease: 'power1.inOut',
+        scatterGlow: 0.72,
+        duration: 4.0,
+        ease: 'sine.inOut',
       },
       0
     );
 
-    // STATE 02 — STEM & CLOSED BUD FORMATION (3.6s -> 7.6s)
-    tl.call(() => setStage('STEM', true), [], 3.6);
+    // PHASE 2 — FORMING THE ROSE: stem -> leaves -> closed rosebud (4.2s -> 10.6s)
+    tl.call(() => setStage('FORM', true), [], 4.2);
     tl.to(
       animationDriver,
       {
-        stemProgress: 1.0,
+        formProgress: 1.0,
         scatterGlow: 0.96,
-        duration: 3.4,
-        ease: 'power2.out',
+        duration: 6.2,
+        ease: 'power2.inOut',
       },
-      3.6
+      4.2
     );
 
-    // STATE 03 — BLOOM: PETALS OPEN LAYER BY LAYER + MACRO CLOSE-UP (7.6s -> 17.5s)
-    tl.call(() => setStage('BLOOM', true), [], 7.6);
+    // PHASE 3 & 4 — THE ROSE BLOOMS (10.6s -> 19.6s):
+    // Inner petals unfold first, mid rotate outward, outer expand & curl back, then close-up glide
+    tl.call(() => setStage('BLOOM', true), [], 10.6);
     tl.to(
       animationDriver,
       {
         bloomProgress: 1.0,
         scatterGlow: 1.0,
-        duration: 5.4,
+        duration: 6.8,
         ease: 'power2.inOut',
       },
-      7.6
+      10.6
     );
 
-    // STATE 04 — QUOTE: FULL OPEN ROSE PULL-BACK (17.5s -> 22.5s)
-    tl.call(() => setStage('QUOTE', true), [], 17.5);
+    // PHASE 5 — QUOTE (19.6s -> 23.6s)
+    tl.call(() => setStage('QUOTE', true), [], 19.6);
     tl.to(
       animationDriver,
       {
@@ -94,7 +96,7 @@ export function useExperienceTimeline() {
         duration: 2.6,
         ease: 'power2.out',
       },
-      17.8
+      19.8
     );
 
     masterTimelineRef.current = tl;
@@ -112,23 +114,23 @@ export function useExperienceTimeline() {
 
     const targets: Record<
       ExperienceStage,
-      { stem: number; bloom: number; glow: number; quote: number; progress: number }
+      { form: number; bloom: number; glow: number; quote: number; progress: number }
     > = {
-      SCATTER: { stem: 0, bloom: 0, glow: 0.48, quote: 0, progress: 0.12 },
-      STEM: { stem: 1, bloom: 0, glow: 0.92, quote: 0, progress: 0.42 },
-      BLOOM: { stem: 1, bloom: 1, glow: 1.0, quote: 0, progress: 0.78 },
-      QUOTE: { stem: 1, bloom: 1, glow: 1.0, quote: 1, progress: 1.0 },
+      SCATTER: { form: 0, bloom: 0, glow: 0.48, quote: 0, progress: 0.12 },
+      FORM: { form: 1, bloom: 0, glow: 0.92, quote: 0, progress: 0.42 },
+      BLOOM: { form: 1, bloom: 1, glow: 1.0, quote: 0, progress: 0.78 },
+      QUOTE: { form: 1, bloom: 1, glow: 1.0, quote: 1, progress: 1.0 },
     };
 
     const t = targets[stage];
     setStageProgress(t.progress);
 
     manualTweenRef.current = gsap.to(animationDriver, {
-      stemProgress: t.stem,
+      formProgress: t.form,
       bloomProgress: t.bloom,
       scatterGlow: t.glow,
       quoteOpacity: t.quote,
-      duration: reducedMotion ? 0.15 : 2.5,
+      duration: reducedMotion ? 0.15 : 2.8,
       ease: 'power3.inOut',
     });
 

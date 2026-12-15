@@ -1,8 +1,7 @@
 import { create } from 'zustand';
 import { LanguageEntry, TOTAL_INSTANCES, TOTAL_LANGUAGES } from '../data/languageData';
-import { getDistributionSummary } from '../lib/particlePositions';
 
-export type ExperienceStage = 'SCATTER' | 'STEM' | 'BLOOM' | 'QUOTE';
+export type ExperienceStage = 'SCATTER' | 'FORM' | 'BLOOM' | 'QUOTE';
 
 export interface InspectedPhrase {
   instanceIndex: number;
@@ -12,23 +11,13 @@ export interface InspectedPhrase {
   distanceToCamera: number;
 }
 
-export interface RenderTelemetry {
-  fps: number;
-  drawCalls: number;
-  triangles: number;
-  pixelRatio: number;
-  atlasResolution: number;
-  backend: string;
-  isMobile: boolean;
-}
-
 /**
  * High-frequency 60fps animation driver mutated directly by GSAP & R3F useFrame
- * to avoid React re-renders during continuous WebGL animation.
+ * so WebGL renders smoothly without triggering React re-renders.
  */
 export const animationDriver = {
-  stemProgress: 0,
-  bloomProgress: 0,
+  formProgress: 0, // 0 = SCATTER, 1 = stem + leaves + closed rosebud formed
+  bloomProgress: 0, // 0 = closed rosebud, 1 = physically unfolded full rose
   scatterGlow: 0.15,
   quoteOpacity: 0,
   elapsedTime: 0,
@@ -39,56 +28,32 @@ interface ExperienceStore {
   stage: ExperienceStage;
   autoPlay: boolean;
   manualCameraActive: boolean;
-  stageProgress: number; // 0..1 within timeline
+  stageProgress: number;
   replayCounter: number;
-
-  // UI panels
-  inspectorOpen: boolean;
   hudCollapsed: boolean;
   reducedMotion: boolean;
 
-  // Interactive phrase inspection
   selectedPhrase: InspectedPhrase | null;
   hoveredPhrase: InspectedPhrase | null;
 
-  // Audio state (remembered for session)
   audioInitialized: boolean;
   soundEnabled: boolean;
   ambientOnly: boolean;
   volume: number;
 
-  // Live telemetry for JSON Inspector
-  cameraPosition: [number, number, number];
-  cameraTarget: [number, number, number];
-  cameraDistance: number;
-  cameraFov: number;
-  renderTelemetry: RenderTelemetry;
-
-  // Actions
   enterExperience: () => void;
   setStage: (stage: ExperienceStage, fromAutoPlay?: boolean) => void;
   replayExperience: () => void;
   setAutoPlay: (autoPlay: boolean) => void;
   setManualCameraActive: (active: boolean) => void;
   setStageProgress: (progress: number) => void;
-  toggleInspector: () => void;
-  setInspectorOpen: (open: boolean) => void;
   toggleHudCollapsed: () => void;
-  setReducedMotion: (reduced: boolean) => void;
   setSelectedPhrase: (phrase: InspectedPhrase | null) => void;
   setHoveredPhrase: (phrase: InspectedPhrase | null) => void;
   setAudioInitialized: (ready: boolean) => void;
   toggleSound: () => void;
-  setSoundEnabled: (enabled: boolean) => void;
   setAmbientOnly: (ambientOnly: boolean) => void;
   setVolume: (volume: number) => void;
-  updateCameraTelemetry: (
-    pos: [number, number, number],
-    target: [number, number, number],
-    distance: number,
-    fov: number
-  ) => void;
-  updateRenderTelemetry: (partial: Partial<RenderTelemetry>) => void;
 }
 
 export const useExperienceStore = create<ExperienceStore>((set) => ({
@@ -98,8 +63,6 @@ export const useExperienceStore = create<ExperienceStore>((set) => ({
   manualCameraActive: false,
   stageProgress: 0,
   replayCounter: 0,
-
-  inspectorOpen: false,
   hudCollapsed: false,
   reducedMotion:
     typeof window !== 'undefined' &&
@@ -112,20 +75,6 @@ export const useExperienceStore = create<ExperienceStore>((set) => ({
   soundEnabled: true,
   ambientOnly: false,
   volume: 0.72,
-
-  cameraPosition: [0, 0.8, 12.5],
-  cameraTarget: [0, 0.2, 0],
-  cameraDistance: 12.5,
-  cameraFov: 48,
-  renderTelemetry: {
-    fps: 60,
-    drawCalls: 1,
-    triangles: TOTAL_INSTANCES * 2,
-    pixelRatio: typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1,
-    atlasResolution: 4096,
-    backend: 'WebGL2',
-    isMobile: false,
-  },
 
   enterExperience: () =>
     set({
@@ -150,35 +99,23 @@ export const useExperienceStore = create<ExperienceStore>((set) => ({
       manualCameraActive: false,
       stageProgress: 0,
       selectedPhrase: null,
+      hoveredPhrase: null,
       replayCounter: state.replayCounter + 1,
     })),
 
   setAutoPlay: (autoPlay) => set({ autoPlay }),
   setManualCameraActive: (manualCameraActive) => set({ manualCameraActive }),
   setStageProgress: (stageProgress) => set({ stageProgress }),
-  toggleInspector: () => set((s) => ({ inspectorOpen: !s.inspectorOpen })),
-  setInspectorOpen: (inspectorOpen) => set({ inspectorOpen }),
   toggleHudCollapsed: () => set((s) => ({ hudCollapsed: !s.hudCollapsed })),
-  setReducedMotion: (reducedMotion) => set({ reducedMotion }),
   setSelectedPhrase: (selectedPhrase) => set({ selectedPhrase }),
   setHoveredPhrase: (hoveredPhrase) => set({ hoveredPhrase }),
   setAudioInitialized: (audioInitialized) => set({ audioInitialized }),
   toggleSound: () => set((s) => ({ soundEnabled: !s.soundEnabled })),
-  setSoundEnabled: (soundEnabled) => set({ soundEnabled }),
   setAmbientOnly: (ambientOnly) => set({ ambientOnly }),
   setVolume: (volume) => set({ volume: Math.max(0, Math.min(1, volume)) }),
-
-  updateCameraTelemetry: (cameraPosition, cameraTarget, cameraDistance, cameraFov) =>
-    set({ cameraPosition, cameraTarget, cameraDistance, cameraFov }),
-
-  updateRenderTelemetry: (partial) =>
-    set((state) => ({
-      renderTelemetry: { ...state.renderTelemetry, ...partial },
-    })),
 }));
 
-export const DATASET_SUMMARY = {
+export const EXPERIENCE_COUNTS = {
   totalInstances: TOTAL_INSTANCES,
   totalLanguages: TOTAL_LANGUAGES,
-  distribution: getDistributionSummary(),
 };

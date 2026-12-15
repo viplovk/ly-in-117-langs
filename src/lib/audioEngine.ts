@@ -2,9 +2,7 @@ import type { ExperienceStage } from '../store/experienceStore';
 
 /**
  * Original procedural Web Audio API soundscape for "Language of Love".
- * Generates a warm film-score ambient pad, stereo convolution reverb,
- * organic wind/swell textures, delicate glass chimes, and felt-piano tones.
- * Zero external audio files.
+ * Synchronized across Scatter, Rose Formation, Petal Opening Bloom, and Quote.
  */
 export class LoveAudioEngine {
   private ctx: AudioContext | null = null;
@@ -16,10 +14,10 @@ export class LoveAudioEngine {
   private padPanner: StereoPannerNode | null = null;
   private analyser: AnalyserNode | null = null;
   private droneOscs: OscillatorNode[] = [];
-  private droneGains: GainNode[] = [];
   private lfoOsc: OscillatorNode | null = null;
 
   private schedulerId: number | null = null;
+  private stageTimers: number[] = [];
   private currentStage: ExperienceStage = 'SCATTER';
   private chordIndex = 0;
   private isDisposed = false;
@@ -28,7 +26,6 @@ export class LoveAudioEngine {
   private volume = 0.72;
   private freqBins = new Uint8Array(32);
 
-  // Intimate cinematic chord progression (Dmaj9 -> F#m11 -> Bm9 -> Gmaj9)
   private readonly chords: number[][] = [
     [146.83, 220.0, 277.18, 329.63, 369.99], // Dmaj9
     [185.0, 220.0, 277.18, 329.63, 440.0],   // F#m11
@@ -36,7 +33,6 @@ export class LoveAudioEngine {
     [196.0, 246.94, 293.66, 369.99, 440.0],  // Gmaj9
   ];
 
-  // D major pentatonic sparkling upper frequencies
   private readonly shimmerScale: number[] = [
     587.33, 659.25, 739.99, 880.0, 987.77, 1174.66, 1318.51, 1479.98,
   ];
@@ -59,7 +55,6 @@ export class LoveAudioEngine {
     this.ctx = ctx;
     this.isDisposed = false;
 
-    // Master chain: ambientBus + fxBus -> compressor -> masterGain -> analyser -> destination
     const masterGain = ctx.createGain();
     masterGain.gain.setValueAtTime(this.isEnabled ? this.volume * 0.75 : 0.0001, ctx.currentTime);
 
@@ -81,12 +76,11 @@ export class LoveAudioEngine {
     const fxBus = ctx.createGain();
     fxBus.gain.setValueAtTime(this.isAmbientOnly ? 0.0 : 0.85, ctx.currentTime);
 
-    // Algorithmic stereo cathedral-like impulse reverb (4.6s warm tail)
     const reverb = ctx.createConvolver();
     reverb.buffer = this.buildImpulseResponse(ctx, 4.6, 2.8);
 
     const reverbWet = ctx.createGain();
-    reverbWet.gain.setValueAtTime(0.55, ctx.currentTime);
+    reverbWet.gain.setValueAtTime(0.56, ctx.currentTime);
 
     const padFilter = ctx.createBiquadFilter();
     padFilter.type = 'lowpass';
@@ -137,7 +131,6 @@ export class LoveAudioEngine {
         const t = i / length;
         const env = Math.pow(1 - t, decay) * Math.min(1, i / (sampleRate * 0.04));
         const white = Math.random() * 2 - 1;
-        // Soft low-passed diffuse tail so reverb sounds velvety, never metallic
         prev = prev * 0.72 + white * 0.28;
         channelData[i] = prev * env * 0.65;
       }
@@ -146,7 +139,6 @@ export class LoveAudioEngine {
   }
 
   private startWarmDrone(ctx: AudioContext, dest: AudioNode) {
-    // Sub-warmth D2 (73.42Hz) + fifth A2 (110Hz) + breathy octave D3 (146.83Hz)
     const freqs = [73.42, 110.0, 146.83];
     const gains = [0.14, 0.08, 0.06];
 
@@ -158,17 +150,14 @@ export class LoveAudioEngine {
       osc.detune.setValueAtTime((idx - 1) * 4, ctx.currentTime);
 
       g.gain.setValueAtTime(0.0001, ctx.currentTime);
-      g.gain.exponentialRampToValueAtTime(gains[idx], ctx.currentTime + 3.2);
+      g.gain.exponentialRampToValueAtTime(gains[idx], ctx.currentTime + 3.0);
 
       osc.connect(g);
       g.connect(dest);
       osc.start();
-
       this.droneOscs.push(osc);
-      this.droneGains.push(g);
     });
 
-    // Slow stereo breathing LFO
     const lfo = ctx.createOscillator();
     const lfoGain = ctx.createGain();
     lfo.type = 'sine';
@@ -200,14 +189,13 @@ export class LoveAudioEngine {
             (Math.random() - 0.5) * 1.4
           );
         }
-      } else if (this.currentStage === 'STEM') {
-        this.playPadChord(chord, 6.2, 0.11);
-        this.playGlassChime(chord[2] * 2, 0.04, (Math.random() - 0.5) * 0.9);
+      } else if (this.currentStage === 'FORM') {
+        this.playPadChord(chord, 6.2, 0.115);
+        this.playGlassChime(chord[2] * 2, 0.038, (Math.random() - 0.5) * 0.9);
       } else if (this.currentStage === 'BLOOM') {
-        this.playPadChord(chord, 6.8, 0.145);
-        this.playSparkleArpeggio(chord, 3, 0.042);
+        this.playPadChord(chord, 6.8, 0.155);
+        this.playSparkleArpeggio(chord, 3, 0.044);
       } else {
-        // QUOTE — quieter, spacious intimate sustain
         this.playPadChord(chord, 8.0, 0.068);
         if (Math.random() < 0.55) {
           this.playFeltPianoNote(chord[Math.floor(Math.random() * 3) + 1] * 2, 0.055);
@@ -336,7 +324,6 @@ export class LoveAudioEngine {
     const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
     const data = buffer.getChannelData(0);
 
-    // Pink-ish soft filtered noise
     let b0 = 0;
     let b1 = 0;
     let b2 = 0;
@@ -344,7 +331,7 @@ export class LoveAudioEngine {
       const white = Math.random() * 2 - 1;
       b0 = 0.997 * b0 + white * 0.029;
       b1 = 0.985 * b1 + white * 0.032;
-      b2 = 0.950 * b2 + white * 0.048;
+      b2 = 0.95 * b2 + white * 0.048;
       data[i] = (b0 + b1 + b2) * 0.35;
     }
 
@@ -373,17 +360,24 @@ export class LoveAudioEngine {
   private playSparkleArpeggio(chord: number[], notesCount: number, gainAmt: number) {
     if (!this.ctx || this.isAmbientOnly) return;
     for (let i = 0; i < notesCount; i++) {
-      window.setTimeout(() => {
+      const id = window.setTimeout(() => {
         if (this.isDisposed) return;
         const base = chord[i % chord.length];
         const freq = base * (i >= 2 ? 4 : 2);
         this.playGlassChime(freq, gainAmt, (i / Math.max(1, notesCount - 1) - 0.5) * 1.2);
-      }, i * 320);
+      }, i * 340);
+      this.stageTimers.push(id);
     }
+  }
+
+  private clearStageTimers() {
+    this.stageTimers.forEach((id) => clearTimeout(id));
+    this.stageTimers = [];
   }
 
   public onStageChange(stage: ExperienceStage) {
     this.currentStage = stage;
+    this.clearStageTimers();
     if (!this.ctx || !this.padFilter) return;
 
     const now = this.ctx.currentTime;
@@ -391,36 +385,51 @@ export class LoveAudioEngine {
 
     if (stage === 'SCATTER') {
       this.padFilter.frequency.setTargetAtTime(520, now, 1.4);
-      this.playGlassChime(880, 0.038, -0.4);
-    } else if (stage === 'STEM') {
-      this.padFilter.frequency.setTargetAtTime(980, now, 1.2);
-      this.playOrganicWhoosh(2.8, 180, 720, 0.065);
-      this.playPadChord(chord, 5.5, 0.11);
+      this.playGlassChime(880, 0.036, -0.35);
+    } else if (stage === 'FORM') {
+      // Rising cinematic texture as stem, leaves, and closed rosebud assemble
+      this.padFilter.frequency.setTargetAtTime(1040, now, 1.4);
+      this.playOrganicWhoosh(3.2, 170, 760, 0.068);
+      this.playPadChord(chord, 6.0, 0.12);
+      this.stageTimers.push(
+        window.setTimeout(() => {
+          if (!this.isDisposed) this.playGlassChime(587.33, 0.034, 0.4);
+        }, 1600)
+      );
     } else if (stage === 'BLOOM') {
-      this.padFilter.frequency.setTargetAtTime(1850, now, 1.1);
-      this.playOrganicWhoosh(3.4, 260, 1400, 0.08);
-      this.playPadChord(this.chords[0], 7.0, 0.16);
+      // Petal-opening musical swell + sparkling chimes + emotional full-bloom peak
+      this.padFilter.frequency.setTargetAtTime(1950, now, 1.2);
+      this.playOrganicWhoosh(3.6, 260, 1500, 0.085);
+      this.playPadChord(this.chords[0], 7.4, 0.17);
       this.playSparkleArpeggio(this.chords[0], 5, 0.048);
+      this.stageTimers.push(
+        window.setTimeout(() => {
+          if (!this.isDisposed) {
+            this.playPadChord(this.chords[3], 6.8, 0.175);
+            this.playSparkleArpeggio(this.chords[3], 4, 0.045);
+          }
+        }, 3600)
+      );
     } else if (stage === 'QUOTE') {
-      this.padFilter.frequency.setTargetAtTime(640, now, 1.8);
-      // Delicate emotional felt-piano resolution
-      window.setTimeout(() => {
-        if (!this.isDisposed) this.playFeltPianoNote(587.33, 0.075); // D5
-      }, 280);
-      window.setTimeout(() => {
-        if (!this.isDisposed) this.playFeltPianoNote(739.99, 0.065); // F#5
-      }, 950);
+      // Soft diminuendo + gentle final felt-piano note
+      this.padFilter.frequency.setTargetAtTime(620, now, 1.8);
+      this.stageTimers.push(
+        window.setTimeout(() => {
+          if (!this.isDisposed) this.playFeltPianoNote(587.33, 0.075);
+        }, 280),
+        window.setTimeout(() => {
+          if (!this.isDisposed) this.playFeltPianoNote(739.99, 0.068);
+        }, 1050)
+      );
     }
   }
 
   public onCameraInteract(distance: number, speed: number) {
     if (!this.ctx || !this.padFilter) return;
     const now = this.ctx.currentTime;
-
-    // Close inspection gently opens harmonic shimmer; pulling back warms it
     const closeFactor = Math.max(0, Math.min(1, 1 - (distance - 2.2) / 11.0));
     const stageBase =
-      this.currentStage === 'BLOOM' ? 1650 : this.currentStage === 'STEM' ? 920 : 580;
+      this.currentStage === 'BLOOM' ? 1650 : this.currentStage === 'FORM' ? 960 : 580;
     const targetFreq = stageBase + closeFactor * 950 + Math.min(400, speed * 120);
     this.padFilter.frequency.setTargetAtTime(targetFreq, now, 0.35);
   }
@@ -468,6 +477,7 @@ export class LoveAudioEngine {
 
   public dispose() {
     this.isDisposed = true;
+    this.clearStageTimers();
     if (this.schedulerId !== null) {
       clearTimeout(this.schedulerId);
       this.schedulerId = null;
@@ -477,11 +487,10 @@ export class LoveAudioEngine {
         osc.stop();
         osc.disconnect();
       } catch {
-        // ignore already stopped
+        // ignore
       }
     });
     this.droneOscs = [];
-    this.droneGains = [];
     if (this.lfoOsc) {
       try {
         this.lfoOsc.stop();

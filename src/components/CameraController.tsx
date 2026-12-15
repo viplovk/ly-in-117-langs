@@ -4,7 +4,7 @@ import { OrbitControls } from '@react-three/drei';
 import { useFrame, useThree } from '@react-three/fiber';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { sharedAudioEngine } from '../lib/audioEngine';
-import { animationDriver, useExperienceStore } from '../store/experienceStore';
+import { useExperienceStore } from '../store/experienceStore';
 
 interface CameraControllerProps {
   isSoftwareGl: boolean;
@@ -12,11 +12,10 @@ interface CameraControllerProps {
 
 const _desiredPos = new THREE.Vector3();
 const _desiredTarget = new THREE.Vector3();
-const _prevCamPos = new THREE.Vector3(0, 0.6, 10.5);
+const _prevCamPos = new THREE.Vector3(0, 0.8, 11.4);
 
 export function CameraController({ isSoftwareGl }: CameraControllerProps) {
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
-  const lastTelemetryRef = useRef(0);
   const lastAudioRef = useRef(0);
   const stageStartRef = useRef(0);
 
@@ -26,7 +25,6 @@ export function CameraController({ isSoftwareGl }: CameraControllerProps) {
   const manualCameraActive = useExperienceStore((s) => s.manualCameraActive);
   const reducedMotion = useExperienceStore((s) => s.reducedMotion);
   const setManualCameraActive = useExperienceStore((s) => s.setManualCameraActive);
-  const updateCameraTelemetry = useExperienceStore((s) => s.updateCameraTelemetry);
 
   useEffect(() => {
     stageStartRef.current = performance.now();
@@ -45,51 +43,50 @@ export function CameraController({ isSoftwareGl }: CameraControllerProps) {
       let targetY = 0.2;
       let targetZ = 0;
       let camX = 0;
-      let camY = 0.6;
-      let camZ = 10.5;
+      let camY = 0.8;
+      let camZ = 11.4;
       let dampLambda = 1.05;
 
       if (!hasEntered || stage === 'SCATTER') {
-        // Facing upright center as phrases stream horizontally inward
-        camX = Math.sin(t * 0.16) * 0.6;
-        camY = 0.55 + Math.cos(t * 0.14) * 0.25;
-        camZ = 9.8 - Math.min(1.4, stageElapsed * 0.22);
-        targetY = 0.45;
-        dampLambda = 0.9;
-      } else if (stage === 'STEM') {
-        // Upright hero framing of the stem, leaves & tight closed pink bud combining
-        camX = 0.6 + Math.sin(t * 0.22) * 0.55;
-        camY = 0.35;
-        camZ = 7.8;
-        targetY = 0.15;
-        dampLambda = 1.15;
-      } else if (stage === 'BLOOM') {
-        // As petals peel open, camera sweeps up and tilts down over the blooming heart,
-        // then glides in close before rising into the 3/4 view (matching the reference video)
-        const b = animationDriver.bloomProgress;
-        if (stageElapsed < 5.0) {
-          const arcT = THREE.MathUtils.smoothstep(stageElapsed, 0, 5.0);
-          camX = THREE.MathUtils.lerp(0.6, 0.25, arcT);
-          camY = THREE.MathUtils.lerp(0.5, 4.9, arcT);
-          camZ = THREE.MathUtils.lerp(7.6, 3.3, arcT);
-          targetY = THREE.MathUtils.lerp(0.5, 1.55, arcT);
-        } else {
-          // Close-up macro inspection inside the open typography layers
-          const macroT = THREE.MathUtils.smoothstep(stageElapsed, 5.0, 9.2);
-          camX = THREE.MathUtils.lerp(0.25, -0.45, macroT);
-          camY = THREE.MathUtils.lerp(4.9, 2.5, macroT);
-          camZ = THREE.MathUtils.lerp(3.3, 2.2 + b * 0.25, macroT);
-          targetY = THREE.MathUtils.lerp(1.55, 1.45, macroT);
-        }
-        dampLambda = 1.35;
-      } else {
-        // QUOTE — graceful pull-back to full open rose floating above the editorial quote
-        const orbitAngle = t * 0.14;
-        camX = Math.sin(orbitAngle) * 1.45;
-        camY = 2.65 + Math.cos(t * 0.11) * 0.22;
-        camZ = 8.45;
+        // Phase 1: Slowly drift forward through floating multilingual phrases
+        camX = Math.sin(t * 0.16) * 1.1;
+        camY = 0.65 + Math.cos(t * 0.14) * 0.35;
+        camZ = 11.4 - Math.min(2.0, stageElapsed * 0.45);
+        targetY = 0.35;
+        dampLambda = 0.85;
+      } else if (stage === 'FORM') {
+        // Phase 2: Full-body framing of stem -> compound leaves -> closed upright rosebud
+        const orbit = Math.min(1, stageElapsed * 0.16);
+        camX = THREE.MathUtils.lerp(1.4, 2.3, orbit) + Math.sin(t * 0.2) * 0.35;
+        camY = THREE.MathUtils.lerp(0.2, 0.8, orbit);
+        camZ = 8.4;
         targetY = -0.35;
-        dampLambda = 0.95;
+        dampLambda = 1.05;
+      } else if (stage === 'BLOOM') {
+        // Phase 3 -> Phase 4: Watch petals unfold from 3/4 side-above, then glide closer onto the open petals
+        if (stageElapsed < 5.6) {
+          const openArc = THREE.MathUtils.smoothstep(stageElapsed, 0, 5.6);
+          camX = THREE.MathUtils.lerp(2.3, 1.5, openArc);
+          camY = THREE.MathUtils.lerp(1.1, 3.8, openArc);
+          camZ = THREE.MathUtils.lerp(7.8, 5.1, openArc);
+          targetY = THREE.MathUtils.lerp(0.2, 1.45, openArc);
+        } else {
+          // Phase 4: Close-up across the open layered petals showing readable phrases & glowing highlights
+          const closeT = THREE.MathUtils.smoothstep(stageElapsed, 5.6, 9.2);
+          camX = THREE.MathUtils.lerp(1.5, -0.5, closeT);
+          camY = THREE.MathUtils.lerp(3.8, 2.8, closeT);
+          camZ = THREE.MathUtils.lerp(5.1, 3.4, closeT);
+          targetY = THREE.MathUtils.lerp(1.45, 1.55, closeT);
+        }
+        dampLambda = 1.15;
+      } else {
+        // Phase 5 (QUOTE): Pull back gently so full bloomed rose, stem & leaves float above the quote
+        const orbitAngle = t * 0.13;
+        camX = Math.sin(orbitAngle) * 1.65;
+        camY = 2.35 + Math.cos(t * 0.11) * 0.2;
+        camZ = 8.55;
+        targetY = -0.45;
+        dampLambda = 0.9;
       }
 
       if (reducedMotion) dampLambda = 10;
@@ -117,25 +114,6 @@ export function CameraController({ isSoftwareGl }: CameraControllerProps) {
       lastAudioRef.current = now;
       sharedAudioEngine.onCameraInteract(dist, speed);
     }
-
-    if (now - lastTelemetryRef.current > 500) {
-      lastTelemetryRef.current = now;
-      const persp = camera as THREE.PerspectiveCamera;
-      updateCameraTelemetry(
-        [
-          Number(camera.position.x.toFixed(2)),
-          Number(camera.position.y.toFixed(2)),
-          Number(camera.position.z.toFixed(2)),
-        ],
-        [
-          Number(controls.target.x.toFixed(2)),
-          Number(controls.target.y.toFixed(2)),
-          Number(controls.target.z.toFixed(2)),
-        ],
-        Number(dist.toFixed(2)),
-        persp.fov ?? 48
-      );
-    }
   });
 
   return (
@@ -147,7 +125,7 @@ export function CameraController({ isSoftwareGl }: CameraControllerProps) {
       enablePan
       enableZoom
       enableRotate
-      minDistance={0.85}
+      minDistance={0.9}
       maxDistance={26}
       rotateSpeed={0.65}
       zoomSpeed={0.85}

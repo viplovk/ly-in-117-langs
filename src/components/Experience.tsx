@@ -1,14 +1,13 @@
-import { Component, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, ReactNode, useEffect, useMemo, useState } from 'react';
 import * as THREE from 'three';
-import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import { Canvas, useThree } from '@react-three/fiber';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { useExperienceStore } from '../store/experienceStore';
 import { CameraController } from './CameraController';
 import { Rose } from './Rose';
 
-function detectSoftwareWebGL(): { supported: boolean; isSoftwareGl: boolean; backend: string } {
+function detectSoftwareWebGL(): { supported: boolean; isSoftwareGl: boolean } {
   if (typeof document === 'undefined') {
-    return { supported: true, isSoftwareGl: false, backend: 'WebGL2' };
+    return { supported: true, isSoftwareGl: false };
   }
   try {
     const canvas = document.createElement('canvas');
@@ -17,7 +16,7 @@ function detectSoftwareWebGL(): { supported: boolean; isSoftwareGl: boolean; bac
       (canvas.getContext('webgl') as WebGLRenderingContext | null);
 
     if (!gl) {
-      return { supported: false, isSoftwareGl: false, backend: 'Unavailable' };
+      return { supported: false, isSoftwareGl: false };
     }
 
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
@@ -25,28 +24,15 @@ function detectSoftwareWebGL(): { supported: boolean; isSoftwareGl: boolean; bac
     const gpu = String(gl.getParameter(param) || 'WebGL2');
     const isSoftware = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
     gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return { supported: true, isSoftwareGl: isSoftware, backend: gpu };
+    return { supported: true, isSoftwareGl: isSoftware };
   } catch {
-    return { supported: false, isSoftwareGl: false, backend: 'Unavailable' };
+    return { supported: false, isSoftwareGl: false };
   }
 }
 
-/**
- * Sets up procedural RoomEnvironment reflection map, throttled renderer stats,
- * and software-WebGL afterDraw frame pacing.
- */
-function SceneEnvironmentAndStats({
-  isSoftwareGl,
-  backendLabel,
-}: {
-  isSoftwareGl: boolean;
-  backendLabel: string;
-}) {
+function SceneEnvironment({ isSoftwareGl }: { isSoftwareGl: boolean }) {
   const { gl, scene, invalidate } = useThree();
-  const updateRenderTelemetry = useExperienceStore((s) => s.updateRenderTelemetry);
-  const inspectorOpen = useExperienceStore((s) => s.inspectorOpen);
 
-  // RoomEnvironment PMREM for balanced specular response
   useEffect(() => {
     const pmrem = new THREE.PMREMGenerator(gl);
     const envTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
@@ -59,7 +45,6 @@ function SceneEnvironmentAndStats({
     };
   }, [gl, scene]);
 
-  // Software-WebGL frame pacer (afterDraw -> invalidate) so SwiftShader never freezes the UI
   useEffect(() => {
     if (!isSoftwareGl) return;
 
@@ -110,31 +95,6 @@ function SceneEnvironmentAndStats({
     };
   }, [gl, invalidate, isSoftwareGl]);
 
-  // FPS & renderer stats sampler
-  const frameCountRef = useRef(0);
-  const lastSampleRef = useRef(performance.now());
-
-  useFrame(() => {
-    frameCountRef.current += 1;
-    const now = performance.now();
-    const elapsed = now - lastSampleRef.current;
-    const interval = inspectorOpen ? 350 : 1200;
-
-    if (elapsed >= interval) {
-      const fps = Math.round((frameCountRef.current * 1000) / elapsed);
-      frameCountRef.current = 0;
-      lastSampleRef.current = now;
-
-      updateRenderTelemetry({
-        fps,
-        drawCalls: gl.info.render.calls,
-        triangles: gl.info.render.triangles,
-        pixelRatio: gl.getPixelRatio(),
-        backend: backendLabel,
-      });
-    }
-  });
-
   return null;
 }
 
@@ -180,7 +140,7 @@ export function Experience() {
         <Canvas
           frameloop={probe.isSoftwareGl ? 'demand' : 'always'}
           dpr={probe.isSoftwareGl ? 1 : [1, 2]}
-          camera={{ position: [0, 0.8, 12.5], fov: 48, near: 0.1, far: 120 }}
+          camera={{ position: [0, 0.8, 11.4], fov: 48, near: 0.1, far: 120 }}
           gl={{
             antialias: !probe.isSoftwareGl,
             powerPreference: 'high-performance',
@@ -207,16 +167,12 @@ export function Experience() {
           <color attach="background" args={['#050508']} />
           <fogExp2 attach="fog" args={['#050508', 0.026]} />
 
-          {/* Balanced warm/cool 3-point studio lighting */}
           <hemisphereLight args={['#ffd9e6', '#10141c', 0.55]} />
           <directionalLight position={[6, 9, 7]} intensity={1.35} color="#fff0f4" />
           <directionalLight position={[-6, -3, -5]} intensity={0.75} color="#ff4d8d" />
           <pointLight position={[0, 2.2, 2.8]} intensity={1.1} distance={14} color="#ff85a2" />
 
-          <SceneEnvironmentAndStats
-            isSoftwareGl={probe.isSoftwareGl}
-            backendLabel={probe.backend}
-          />
+          <SceneEnvironment isSoftwareGl={probe.isSoftwareGl} />
           <Rose />
           <CameraController isSoftwareGl={probe.isSoftwareGl} />
         </Canvas>
