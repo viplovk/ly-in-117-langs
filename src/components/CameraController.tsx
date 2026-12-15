@@ -1,8 +1,8 @@
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import { OrbitControls } from '@react-three/drei';
+import { TrackballControls } from '@react-three/drei';
 import { useFrame, useThree } from '@react-three/fiber';
-import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
+import type { TrackballControls as TrackballControlsImpl } from 'three-stdlib';
 import { sharedAudioEngine } from '../lib/audioEngine';
 import { useExperienceStore } from '../store/experienceStore';
 
@@ -12,10 +12,11 @@ interface CameraControllerProps {
 
 const _desiredPos = new THREE.Vector3();
 const _desiredTarget = new THREE.Vector3();
+const _desiredUp = new THREE.Vector3(0, 1, 0);
 const _prevCamPos = new THREE.Vector3(0, 0.8, 11.4);
 
 export function CameraController({ isSoftwareGl }: CameraControllerProps) {
-  const controlsRef = useRef<OrbitControlsImpl | null>(null);
+  const controlsRef = useRef<TrackballControlsImpl | null>(null);
   const lastAudioRef = useRef(0);
   const stageStartRef = useRef(0);
 
@@ -29,6 +30,15 @@ export function CameraController({ isSoftwareGl }: CameraControllerProps) {
   useEffect(() => {
     stageStartRef.current = performance.now();
   }, [stage]);
+
+  // Keep TrackballControls screen bounds synced on viewport resize
+  useEffect(() => {
+    const onResize = () => {
+      controlsRef.current?.handleResize();
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   useFrame(({ clock }, delta) => {
     const controls = controlsRef.current;
@@ -48,14 +58,12 @@ export function CameraController({ isSoftwareGl }: CameraControllerProps) {
       let dampLambda = 1.05;
 
       if (!hasEntered || stage === 'SCATTER') {
-        // Phase 1: Slowly drift forward through floating multilingual phrases
         camX = Math.sin(t * 0.16) * 1.1;
         camY = 0.65 + Math.cos(t * 0.14) * 0.35;
         camZ = 11.4 - Math.min(2.0, stageElapsed * 0.45);
         targetY = 0.35;
         dampLambda = 0.85;
       } else if (stage === 'FORM') {
-        // Phase 2: Full-body framing of stem -> compound leaves -> closed upright rosebud
         const orbit = Math.min(1, stageElapsed * 0.16);
         camX = THREE.MathUtils.lerp(1.4, 2.3, orbit) + Math.sin(t * 0.2) * 0.35;
         camY = THREE.MathUtils.lerp(0.2, 0.8, orbit);
@@ -63,7 +71,6 @@ export function CameraController({ isSoftwareGl }: CameraControllerProps) {
         targetY = -0.35;
         dampLambda = 1.05;
       } else if (stage === 'BLOOM') {
-        // Phase 3 -> Phase 4: Watch petals unfold from 3/4 side-above, then glide closer onto the open petals
         if (stageElapsed < 5.6) {
           const openArc = THREE.MathUtils.smoothstep(stageElapsed, 0, 5.6);
           camX = THREE.MathUtils.lerp(2.3, 1.5, openArc);
@@ -71,7 +78,6 @@ export function CameraController({ isSoftwareGl }: CameraControllerProps) {
           camZ = THREE.MathUtils.lerp(7.8, 5.1, openArc);
           targetY = THREE.MathUtils.lerp(0.2, 1.45, openArc);
         } else {
-          // Phase 4: Close-up across the open layered petals showing readable phrases & glowing highlights
           const closeT = THREE.MathUtils.smoothstep(stageElapsed, 5.6, 9.2);
           camX = THREE.MathUtils.lerp(1.5, -0.5, closeT);
           camY = THREE.MathUtils.lerp(3.8, 2.8, closeT);
@@ -80,7 +86,6 @@ export function CameraController({ isSoftwareGl }: CameraControllerProps) {
         }
         dampLambda = 1.15;
       } else {
-        // Phase 5 (QUOTE): Pull back gently so full bloomed rose, stem & leaves float above the quote
         const orbitAngle = t * 0.13;
         camX = Math.sin(orbitAngle) * 1.65;
         camY = 2.35 + Math.cos(t * 0.11) * 0.2;
@@ -101,6 +106,12 @@ export function CameraController({ isSoftwareGl }: CameraControllerProps) {
       controls.target.x = THREE.MathUtils.damp(controls.target.x, _desiredTarget.x, dampLambda * 1.35, dt);
       controls.target.y = THREE.MathUtils.damp(controls.target.y, _desiredTarget.y, dampLambda * 1.35, dt);
       controls.target.z = THREE.MathUtils.damp(controls.target.z, _desiredTarget.z, dampLambda * 1.35, dt);
+
+      // Smoothly restore upright orientation during scripted stage transitions
+      camera.up.x = THREE.MathUtils.damp(camera.up.x, _desiredUp.x, dampLambda * 1.6, dt);
+      camera.up.y = THREE.MathUtils.damp(camera.up.y, _desiredUp.y, dampLambda * 1.6, dt);
+      camera.up.z = THREE.MathUtils.damp(camera.up.z, _desiredUp.z, dampLambda * 1.6, dt);
+      camera.up.normalize();
     }
 
     controls.update();
@@ -117,19 +128,19 @@ export function CameraController({ isSoftwareGl }: CameraControllerProps) {
   });
 
   return (
-    <OrbitControls
+    <TrackballControls
       ref={controlsRef}
       makeDefault
-      enableDamping={!isSoftwareGl}
-      dampingFactor={0.05}
-      enablePan
-      enableZoom
-      enableRotate
+      staticMoving={isSoftwareGl}
+      dynamicDampingFactor={0.08}
+      noRotate={false}
+      noZoom={false}
+      noPan={false}
+      rotateSpeed={2.4}
+      zoomSpeed={1.15}
+      panSpeed={0.85}
       minDistance={0.9}
       maxDistance={26}
-      rotateSpeed={0.65}
-      zoomSpeed={0.85}
-      panSpeed={0.55}
       onStart={() => {
         setManualCameraActive(true);
       }}

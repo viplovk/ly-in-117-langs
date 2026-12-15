@@ -25,6 +25,10 @@
     overflow: hidden;
     overscroll-behavior: none;
   }
+
+  canvas {
+    touch-action: none;
+  }
 }
 
 .font-display {
