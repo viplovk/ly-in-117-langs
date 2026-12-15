@@ -7,9 +7,9 @@ export interface GenerativeParticleBuffers {
   count: number;
   scatterPos: Float32Array;
   scatterQuat: Float32Array;
-  stemPos: Float32Array;
+  stemPos: Float32Array; // Closed upright bud + assembled stem & leaves
   stemQuat: Float32Array;
-  flowerPos: Float32Array;
+  flowerPos: Float32Array; // Wide-open unfurled rose
   flowerQuat: Float32Array;
   colors: Float32Array;
   uvRects: Float32Array;
@@ -37,8 +37,6 @@ export function buildParticleBuffers(uvEntries: AtlasUVEntry[]): GenerativeParti
 
   const tmpEuler = new THREE.Euler();
   const tmpQuat = new THREE.Quaternion();
-
-  // Deterministic permutation stride so every language is evenly interwoven across all parts
   const langStep = 37; // coprime to 117
 
   for (let i = 0; i < count; i++) {
@@ -56,26 +54,27 @@ export function buildParticleBuffers(uvEntries: AtlasUVEntry[]): GenerativeParti
     uvRects[i4 + 2] = uv.uScale;
     uvRects[i4 + 3] = uv.vScale;
 
-    // 1. SCATTER POSITION — deep cosmic 3D cloud with foreground & deep background layers
-    const isNearCamera = i % 7 === 0;
-    const r = isNearCamera
-      ? 2.2 + rng() * 8.0
-      : 5.5 + Math.pow(rng(), 0.72) * 20.0;
-    const theta = rng() * Math.PI * 2;
-    const phi = Math.acos(2 * rng() - 1);
+    // 1. SCATTER POSITION — wide horizontal & radial streaks surrounding the glowing bud
+    const isBotanicalBase = pt.partId === 2 || pt.partId === 3 || pt.partId === 4;
+    const angle = rng() * Math.PI * 2;
+    const horizSpread = 3.2 + Math.pow(rng(), 0.72) * 16.5;
 
-    const sx = r * Math.sin(phi) * Math.cos(theta);
-    const sy = r * Math.cos(phi) * 0.75 + (rng() - 0.5) * 3.0;
-    const sz = r * Math.sin(phi) * Math.sin(theta) + (isNearCamera ? 4.5 : 0.0);
-
-    scatterPos[i3] = sx;
-    scatterPos[i3 + 1] = sy;
-    scatterPos[i3 + 2] = sz;
+    if (isBotanicalBase) {
+      // Stem & leaf expressions gather from below and outward
+      scatterPos[i3] = pt.budPosition.x + Math.cos(angle) * (1.8 + rng() * 6.5);
+      scatterPos[i3 + 1] = pt.budPosition.y + (rng() - 0.5) * 3.5;
+      scatterPos[i3 + 2] = pt.budPosition.z + Math.sin(angle) * (1.8 + rng() * 6.5);
+    } else {
+      // Horizontal/radial streams flying inward toward the glowing rosebud center
+      scatterPos[i3] = Math.cos(angle) * horizSpread;
+      scatterPos[i3 + 1] = 1.4 + (rng() - 0.5) * 6.2;
+      scatterPos[i3 + 2] = Math.sin(angle) * horizSpread * 0.75 + (rng() < 0.16 ? 4.0 : 0);
+    }
 
     tmpEuler.set(
-      (rng() - 0.5) * 0.8,
-      (rng() - 0.5) * Math.PI * 2,
-      (rng() - 0.5) * 0.45
+      (rng() - 0.5) * 0.25,
+      (rng() - 0.5) * 0.45,
+      (rng() - 0.5) * 0.15
     );
     tmpQuat.setFromEuler(tmpEuler);
     scatterQuat[i4] = tmpQuat.x;
@@ -83,48 +82,25 @@ export function buildParticleBuffers(uvEntries: AtlasUVEntry[]): GenerativeParti
     scatterQuat[i4 + 2] = tmpQuat.z;
     scatterQuat[i4 + 3] = tmpQuat.w;
 
-    // 2. FLOWER TARGET POSITION
-    flowerPos[i3] = pt.position.x;
-    flowerPos[i3 + 1] = pt.position.y;
-    flowerPos[i3 + 2] = pt.position.z;
+    // 2. STEM / BUD STAGE — closed upright rosebud + assembled green stem & leaves
+    stemPos[i3] = pt.budPosition.x;
+    stemPos[i3 + 1] = pt.budPosition.y;
+    stemPos[i3 + 2] = pt.budPosition.z;
 
-    flowerQuat[i4] = pt.quaternion.x;
-    flowerQuat[i4 + 1] = pt.quaternion.y;
-    flowerQuat[i4 + 2] = pt.quaternion.z;
-    flowerQuat[i4 + 3] = pt.quaternion.w;
+    stemQuat[i4] = pt.budQuaternion.x;
+    stemQuat[i4 + 1] = pt.budQuaternion.y;
+    stemQuat[i4 + 2] = pt.budQuaternion.z;
+    stemQuat[i4 + 3] = pt.budQuaternion.w;
 
-    // 3. STEM STAGE TARGET POSITION
-    // Stem (3), Leaves (4), and Sepals (2) converge directly into the botanical stem.
-    // Petals (1) and CenterCup (0) spiral into a luminous hovering bud halo above the stem.
-    const isBotanicalBase = pt.partId === 2 || pt.partId === 3 || pt.partId === 4;
-    if (isBotanicalBase) {
-      stemPos[i3] = pt.position.x;
-      stemPos[i3 + 1] = pt.position.y;
-      stemPos[i3 + 2] = pt.position.z;
+    // 3. BLOOM STAGE — petals unfold from closed bud into wide open rose
+    flowerPos[i3] = pt.openPosition.x;
+    flowerPos[i3 + 1] = pt.openPosition.y;
+    flowerPos[i3 + 2] = pt.openPosition.z;
 
-      stemQuat[i4] = pt.quaternion.x;
-      stemQuat[i4 + 1] = pt.quaternion.y;
-      stemQuat[i4 + 2] = pt.quaternion.z;
-      stemQuat[i4 + 3] = pt.quaternion.w;
-    } else {
-      const orbitAngle = theta + pt.layerOrder * Math.PI * 2.5;
-      const orbitRadius = 1.6 + pt.layerOrder * 5.2 + rng() * 1.8;
-      const orbitY = 2.0 + (rng() - 0.35) * 4.2 + pt.layerOrder * 1.4;
-      stemPos[i3] = Math.cos(orbitAngle) * orbitRadius;
-      stemPos[i3 + 1] = orbitY;
-      stemPos[i3 + 2] = Math.sin(orbitAngle) * orbitRadius;
-
-      tmpEuler.set(
-        (rng() - 0.5) * 0.5,
-        -orbitAngle + Math.PI * 0.5,
-        (rng() - 0.5) * 0.3
-      );
-      tmpQuat.setFromEuler(tmpEuler);
-      stemQuat[i4] = tmpQuat.x;
-      stemQuat[i4 + 1] = tmpQuat.y;
-      stemQuat[i4 + 2] = tmpQuat.z;
-      stemQuat[i4 + 3] = tmpQuat.w;
-    }
+    flowerQuat[i4] = pt.openQuaternion.x;
+    flowerQuat[i4 + 1] = pt.openQuaternion.y;
+    flowerQuat[i4 + 2] = pt.openQuaternion.z;
+    flowerQuat[i4 + 3] = pt.openQuaternion.w;
 
     // 4. COLOR & META
     colors[i3] = pt.color.r;
@@ -132,15 +108,15 @@ export function buildParticleBuffers(uvEntries: AtlasUVEntry[]): GenerativeParti
     colors[i3 + 2] = pt.color.b;
 
     const textLenScale = THREE.MathUtils.clamp(
-      0.85 + Math.min(18, LANGUAGE_DATA[langIdx].text.length) * 0.018,
-      0.85,
-      1.15
+      0.86 + Math.min(18, LANGUAGE_DATA[langIdx].text.length) * 0.017,
+      0.86,
+      1.16
     );
 
-    meta[i4] = rng(); // deterministic seed 0..1
-    meta[i4 + 1] = 0.21 * pt.scaleWeight * textLenScale; // world-space quad height
-    meta[i4 + 2] = isBotanicalBase ? 0.0 : 1.0; // part group (0=stem/leaves/sepals, 1=flower petals)
-    meta[i4 + 3] = pt.layerOrder; // 0..1 stagger order
+    meta[i4] = rng();
+    meta[i4 + 1] = 0.22 * pt.scaleWeight * textLenScale;
+    meta[i4 + 2] = isBotanicalBase ? 0.0 : 1.0;
+    meta[i4 + 3] = pt.layerOrder;
   }
 
   return {

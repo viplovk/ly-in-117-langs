@@ -1,4 +1,4 @@
-import { Braces, ChevronDown, ChevronUp, RotateCcw, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, RotateCcw, X } from 'lucide-react';
 import { TOTAL_INSTANCES, TOTAL_LANGUAGES } from '../data/languageData';
 import { ExperienceStage, useExperienceStore } from '../store/experienceStore';
 import { AudioController } from './AudioController';
@@ -9,14 +9,12 @@ export function HUD() {
   const hasEntered = useExperienceStore((s) => s.hasEntered);
   const stage = useExperienceStore((s) => s.stage);
   const stageProgress = useExperienceStore((s) => s.stageProgress);
-  const inspectorOpen = useExperienceStore((s) => s.inspectorOpen);
   const hudCollapsed = useExperienceStore((s) => s.hudCollapsed);
   const selectedPhrase = useExperienceStore((s) => s.selectedPhrase);
   const hoveredPhrase = useExperienceStore((s) => s.hoveredPhrase);
 
   const setStage = useExperienceStore((s) => s.setStage);
   const replayExperience = useExperienceStore((s) => s.replayExperience);
-  const toggleInspector = useExperienceStore((s) => s.toggleInspector);
   const toggleHudCollapsed = useExperienceStore((s) => s.toggleHudCollapsed);
   const setSelectedPhrase = useExperienceStore((s) => s.setSelectedPhrase);
 
@@ -26,7 +24,7 @@ export function HUD() {
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-4 sm:p-6">
-      {/* Top Bar: Minimal Title Left + Controls Right */}
+      {/* Top Bar: Minimal Title Left + Audio/Replay Right (No JSON Drawer) */}
       <header className="flex items-start justify-between gap-4">
         <div className="pointer-events-auto select-none">
           <h1 className="text-xs sm:text-sm font-medium tracking-[0.26em] text-[#f5f3f7] uppercase whitespace-nowrap">
@@ -49,27 +47,11 @@ export function HUD() {
             <RotateCcw className="h-3.5 w-3.5 text-[#b7adb9]" aria-hidden="true" />
             <span className="hidden md:inline text-[11px]">Replay</span>
           </button>
-
-          <button
-            type="button"
-            onClick={toggleInspector}
-            aria-label="Toggle JSON inspector"
-            aria-expanded={inspectorOpen}
-            className={`inline-flex h-10 items-center gap-2 rounded-lg border px-3 text-xs font-medium tracking-[0.14em] uppercase transition-colors focus-visible:outline-2 focus-visible:outline-[#ff85a2] cursor-pointer whitespace-nowrap ${
-              inspectorOpen
-                ? 'border-[#ff85a2]/65 bg-[#19111b]/95 text-white'
-                : 'border-white/12 bg-[#0a0a10]/90 text-[#ece6ee] hover:border-[#ff85a2]/45 hover:text-white'
-            }`}
-          >
-            <Braces className="h-3.5 w-3.5 text-[#ff85a2]" aria-hidden="true" />
-            <span className="hidden sm:inline text-[11px]">JSON</span>
-          </button>
         </div>
       </header>
 
       {/* Bottom Area: Phrase Inspection Label + Timeline Stage Controls */}
       <div className="flex flex-col items-center gap-3">
-        {/* Interactive Close-Up / Clicked Phrase Inspection Label */}
         {activePhrase && (
           <div className="pointer-events-auto flex items-center gap-3 rounded-lg border border-white/12 bg-[#0a0a10]/92 px-4 py-2.5 shadow-xl max-w-[92vw]">
             <div className="min-w-0">
@@ -100,7 +82,6 @@ export function HUD() {
           </div>
         )}
 
-        {/* Collapsible Bottom-Center Stage Switcher */}
         <div className="pointer-events-auto flex flex-col items-center">
           <button
             type="button"
@@ -146,7 +127,6 @@ export function HUD() {
                 })}
               </div>
 
-              {/* Subtle timeline progress hairline */}
               <div className="absolute inset-x-4 bottom-0 h-[1.5px] bg-white/8">
                 <div
                   className="h-full bg-[#ff4d8d]/80 transition-all duration-150"

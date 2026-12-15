@@ -14,10 +14,10 @@ export interface RoseDistributionCounts {
 
 export const ROSE_COUNTS: RoseDistributionCounts = {
   centerCup: 2400,
-  petals: 13600,
-  sepals: 1000,
-  stem: 2600,
-  leaves: 2586,
+  petals: 14200,
+  sepals: 900,
+  stem: 2386,
+  leaves: 2300,
   total: 22186,
 };
 
@@ -32,31 +32,33 @@ export function createSeededRng(seed: number): () => number {
   };
 }
 
-// Rose color palette
-const COL_DEEP_CRIMSON = new THREE.Color('#d61c4e');
-const COL_DARK_CRIMSON = new THREE.Color('#9e113a');
-const COL_ROSE_PRIMARY = new THREE.Color('#ff4d8d');
-const COL_ROSE_WARM = new THREE.Color('#ff85a2');
+// Color palette matching luminous crimson/pink rose & emerald stem/leaves
+const COL_DEEP_CRIMSON = new THREE.Color('#c9184a');
+const COL_ROSE_CORE = new THREE.Color('#ff4d8d');
+const COL_ROSE_WARM = new THREE.Color('#ff759f');
 const COL_ROSE_BLUSH = new THREE.Color('#ffb3c6');
-const COL_DUSTY_PINK = new THREE.Color('#e87ea1');
+const COL_CREAM_BLUSH = new THREE.Color('#ffd6e4');
+const COL_DUSTY_ROSE = new THREE.Color('#e06c92');
 
 const COL_STEM_DEEP = new THREE.Color('#2d6a4f');
 const COL_STEM_MID = new THREE.Color('#52b788');
 const COL_STEM_LIGHT = new THREE.Color('#74c69d');
 
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5)); // ~137.507764°
-const FLOWER_CENTER_Y = 1.65;
+const FLOWER_BASE_Y = 1.05;
 
 export interface SampledRosePoint {
-  position: THREE.Vector3;
-  quaternion: THREE.Quaternion;
+  budPosition: THREE.Vector3;
+  budQuaternion: THREE.Quaternion;
+  openPosition: THREE.Vector3;
+  openQuaternion: THREE.Quaternion;
   color: THREE.Color;
   partId: RosePartId;
-  layerOrder: number; // 0 (center) -> 1 (outermost)
+  layerOrder: number; // 0 (innermost) -> 1 (outermost)
   scaleWeight: number;
 }
 
-// Reusable scratch vectors to avoid GC pressure during geometry generation
+// Reusable scratch math objects
 const _p0 = new THREE.Vector3();
 const _pu = new THREE.Vector3();
 const _pv = new THREE.Vector3();
@@ -93,89 +95,138 @@ function orientToSurface(
 }
 
 /**
- * Evaluates a single parametric rose petal in local petal space, then rotates & places
- * it in the flower head according to phyllotaxis angle & layer index.
+ * Evaluates a point on a parametric rose petal in either:
+ * - bloomMix = 0 -> tight upright closed rosebud
+ * - bloomMix = 1 -> lush wide-open unfurled rose
  */
-function evalPetalPoint(
-  u: number, // -1..1 across width
+function evalPetalSurface(
+  u: number, // -1..1 across petal width
   v: number, // 0..1 base to tip
   petalIdx: number,
   totalPetals: number,
   isCenterCup: boolean,
   petalSeed: number,
+  bloomMix: number,
   outPos: THREE.Vector3
 ) {
-  const layerT = petalIdx / Math.max(1, totalPetals - 1); // 0 = innermost, 1 = outermost
+  const layerT = petalIdx / Math.max(1, totalPetals - 1);
 
-  // Petal dimensions grow smoothly outward
+  // Petal dimensions: outer petals are broad and sweeping
   const widthScale = isCenterCup
-    ? 0.34 + layerT * 0.42
-    : 0.72 + layerT * 1.15;
+    ? 0.36 + layerT * 0.44
+    : 0.85 + layerT * 1.48;
   const heightScale = isCenterCup
-    ? 0.92 + layerT * 0.45
-    : 1.32 + layerT * 1.05;
+    ? 1.05 + layerT * 0.38
+    : 1.45 + layerT * 1.25;
 
-  // Organic petal silhouette: narrower base, lush rounded upper lobe, slight heart notch/wave
-  const silhouette = Math.pow(Math.sin(Math.PI * Math.pow(v, 0.72)), 0.85);
+  // Classic rounded rose-petal silhouette
+  const silhouette = Math.pow(Math.sin(Math.PI * Math.pow(v, 0.68)), 0.82);
   const edgeWave =
     1.0 +
-    0.06 * Math.sin(v * 9.0 + petalSeed * 6.28) +
-    0.035 * Math.cos(u * 5.0 + petalSeed * 12.0);
+    0.04 * Math.sin(v * 8.0 + petalSeed * 6.28) +
+    0.025 * Math.cos(u * 4.0 + petalSeed * 10.0);
   const x = u * widthScale * silhouette * edgeWave;
 
-  // Vertical rise + gentle natural height undulation along upper edge
-  const tipNotch = Math.pow(v, 3.0) * (0.06 * Math.cos(u * Math.PI * 1.5 + petalSeed * 4.0));
-  const yLocal = v * heightScale - tipNotch;
+  // Gentle organic top-edge notch / wave
+  const tipWave = Math.pow(v, 2.8) * (0.055 * Math.cos(u * Math.PI * 1.4 + petalSeed * 4.0));
+  const yLocal = v * heightScale - tipWave;
 
-  // Cupping curvature across U + S-curve radial flare/recurve along V
-  const cupDepth = (1.0 - layerT * 0.35) * 0.42 * (u * u) * Math.sin(Math.PI * Math.min(1, v * 1.1));
-  const outwardTilt = isCenterCup
-    ? 0.14 + layerT * 0.24
-    : 0.36 + Math.pow(layerT, 0.85) * 1.15;
+  // Closed bud angle vs Open bloom angle
+  // Closed bud: petals stand upright & hug inward (tilt ~ 0.08..0.32 rad)
+  // Open bloom: inner petals cup (~0.35 rad), outer petals sweep wide open (~1.25..1.55 rad!)
+  const budTilt = isCenterCup
+    ? 0.08 + layerT * 0.14
+    : 0.18 + layerT * 0.22;
+  const openTilt = isCenterCup
+    ? 0.18 + layerT * 0.32
+    : 0.42 + Math.pow(layerT, 0.78) * 1.18;
 
-  // Classic garden rose petal tip recurve (inner petals curl inward, outer petals curl gracefully outward)
-  const tipRecurve = isCenterCup
-    ? -0.22 * Math.pow(v, 2.2)
-    : (0.48 * Math.pow(v, 2.6) - 0.14 * Math.sin(v * Math.PI)) * (0.35 + layerT * 0.9);
+  const tiltMax = THREE.MathUtils.lerp(budTilt, openTilt, bloomMix);
 
-  const radialOffset = isCenterCup
-    ? 0.12 + layerT * 0.34
-    : 0.40 + Math.pow(layerT, 1.05) * 1.55;
+  // Cupping curvature across U
+  const cupStrength = THREE.MathUtils.lerp(0.55, 0.32 - layerT * 0.14, bloomMix);
+  const cupDepth = cupStrength * (u * u) * Math.sin(Math.PI * Math.min(1, v * 1.05));
 
-  // Tilt angle from vertical
-  const tilt = outwardTilt * Math.pow(v, 0.85);
-  const r = radialOffset + Math.sin(tilt) * yLocal + tipRecurve - cupDepth * 0.6;
+  // Bud hugs inward at the top; open bloom flares and curls gracefully outward at tips
+  const budInwardCurl = -0.26 * Math.pow(v, 2.0) * (0.5 + layerT * 0.5);
+  const openTipRecurve = isCenterCup
+    ? -0.14 * Math.pow(v, 2.2)
+    : (0.45 * Math.pow(v, 2.5) - 0.10 * Math.sin(v * Math.PI)) * (0.3 + layerT * 0.9);
+  const tipCurl = THREE.MathUtils.lerp(budInwardCurl, openTipRecurve, bloomMix);
+
+  const budRadius = isCenterCup ? 0.08 + layerT * 0.22 : 0.22 + layerT * 0.48;
+  const openRadius = isCenterCup ? 0.12 + layerT * 0.28 : 0.34 + Math.pow(layerT, 1.05) * 1.38;
+  const baseRadius = THREE.MathUtils.lerp(budRadius, openRadius, bloomMix);
+
+  const tilt = tiltMax * Math.pow(v, 0.85);
+  const r = Math.max(0.04, baseRadius + Math.sin(tilt) * yLocal + tipCurl - cupDepth * 0.52);
   const y =
-    FLOWER_CENTER_Y -
-    0.48 +
-    Math.cos(tilt * 0.78) * yLocal -
-    layerT * 0.28 +
-    0.04 * Math.sin(u * 3.1 + petalSeed * 7.0);
+    FLOWER_BASE_Y +
+    Math.cos(tilt * 0.86) * yLocal -
+    bloomMix * layerT * 0.36 +
+    0.03 * Math.sin(u * 3.0 + petalSeed * 7.0);
 
-  // Subtle wrap-around arc in azimuth for natural overlapping embrace
-  const wrapAngle = u * (isCenterCup ? 0.95 : 0.72 - layerT * 0.18);
-  const baseTheta = petalIdx * GOLDEN_ANGLE + petalSeed * 0.25;
-  const theta = baseTheta + wrapAngle;
+  // Azimuth wrap hugs tightly in bud, opens gracefully in bloom
+  const wrapArc = u * THREE.MathUtils.lerp(0.95, isCenterCup ? 0.88 : 0.62 - layerT * 0.12, bloomMix);
+  const theta = petalIdx * GOLDEN_ANGLE + petalSeed * 0.2 + wrapArc;
 
   outPos.set(
-    Math.cos(theta) * r + Math.sin(theta) * x * 0.32,
+    Math.cos(theta) * r + Math.sin(theta) * x * 0.28,
     y,
-    Math.sin(theta) * r - Math.cos(theta) * x * 0.32
+    Math.sin(theta) * r - Math.cos(theta) * x * 0.28
   );
 }
 
-/**
- * Evaluates a point along the organic curved stem spine.
- */
 export function createStemCurve(): THREE.CatmullRomCurve3 {
   return new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0.0, FLOWER_CENTER_Y - 0.48, 0.0),
-    new THREE.Vector3(0.06, 0.35, -0.05),
-    new THREE.Vector3(-0.08, -0.95, 0.06),
-    new THREE.Vector3(-0.18, -2.35, 0.12),
-    new THREE.Vector3(-0.05, -3.75, 0.04),
-    new THREE.Vector3(-0.14, -5.05, -0.04),
+    new THREE.Vector3(0.0, FLOWER_BASE_Y + 0.05, 0.0),
+    new THREE.Vector3(0.04, 0.1, -0.04),
+    new THREE.Vector3(-0.07, -1.05, 0.05),
+    new THREE.Vector3(-0.15, -2.35, 0.1),
+    new THREE.Vector3(-0.04, -3.65, 0.03),
+    new THREE.Vector3(-0.11, -4.85, -0.04),
   ]);
+}
+
+function samplePetalSurfaceFrame(
+  u: number,
+  v: number,
+  petalIdx: number,
+  totalPetals: number,
+  isCenterCup: boolean,
+  petalSeed: number,
+  bloomMix: number,
+  rngJitter: number,
+  outPos: THREE.Vector3,
+  outQuat: THREE.Quaternion
+) {
+  evalPetalSurface(u, v, petalIdx, totalPetals, isCenterCup, petalSeed, bloomMix, outPos);
+  const eps = 0.015;
+  evalPetalSurface(
+    Math.min(1, u + eps),
+    v,
+    petalIdx,
+    totalPetals,
+    isCenterCup,
+    petalSeed,
+    bloomMix,
+    _pu
+  );
+  evalPetalSurface(
+    u,
+    Math.min(1, v + eps),
+    petalIdx,
+    totalPetals,
+    isCenterCup,
+    petalSeed,
+    bloomMix,
+    _pv
+  );
+  _tanU.subVectors(_pu, outPos);
+  _tanV.subVectors(_pv, outPos);
+  _normal.crossVectors(_tanU, _tanV);
+  if (_normal.lengthSq() < 1e-8) _normal.set(0, 1, 0);
+  orientToSurface(_tanU, _tanV, _normal, rngJitter, outQuat);
 }
 
 export function generateRosePoints(): SampledRosePoint[] {
@@ -184,198 +235,238 @@ export function generateRosePoints(): SampledRosePoint[] {
   let writeIdx = 0;
 
   // --------------------------------------------------------------------------
-  // 1. CENTER CUP (Tight spiral rosette core — 2,400 instances)
+  // 1. CENTER ROSETTE CUP (14 tightly woven inner petals — 2,400 instances)
   // --------------------------------------------------------------------------
-  const centerPetalCount = 14;
-  for (let i = 0; i < ROSE_COUNTS.centerCup; i++) {
-    const petalIdx = i % centerPetalCount;
-    const petalSeed = ((petalIdx * 37) % 100) / 100;
-    // Bias toward upper rim so bud swirl reads crisply
-    const rimBias = rng() < 0.38;
-    const u = rimBias ? (rng() * 2 - 1) * 0.95 : (rng() * 2 - 1);
-    const v = rimBias ? 0.65 + rng() * 0.35 : Math.pow(rng(), 0.7);
+  const centerPetals = 14;
+  const centerPerPetal = Math.floor(ROSE_COUNTS.centerCup / centerPetals);
+  for (let p = 0; p < centerPetals; p++) {
+    const countForThis =
+      p === centerPetals - 1
+        ? ROSE_COUNTS.centerCup - centerPerPetal * (centerPetals - 1)
+        : centerPerPetal;
+    const petalSeed = ((p * 37) % 100) / 100;
+    const layerT = p / (centerPetals - 1);
 
-    const pos = new THREE.Vector3();
-    evalPetalPoint(u, v, petalIdx, centerPetalCount, true, petalSeed, pos);
+    // Structured calligraphic rows along V and columns across U
+    const rows = 13;
+    const cols = Math.ceil(countForThis / rows);
 
-    const eps = 0.015;
-    evalPetalPoint(Math.min(1, u + eps), v, petalIdx, centerPetalCount, true, petalSeed, _pu);
-    evalPetalPoint(u, Math.min(1, v + eps), petalIdx, centerPetalCount, true, petalSeed, _pv);
-    _tanU.subVectors(_pu, pos);
-    _tanV.subVectors(_pv, pos);
-    _normal.crossVectors(_tanU, _tanV);
-    if (_normal.lengthSq() < 1e-8) _normal.set(0, 1, 0);
+    for (let k = 0; k < countForThis; k++) {
+      const rIdx = Math.floor(k / cols);
+      const cIdx = k % cols;
+      const v = THREE.MathUtils.clamp((rIdx + 0.35 + rng() * 0.45) / rows, 0.04, 0.99);
+      const rowOffset = (rIdx % 2) * 0.5;
+      const u = THREE.MathUtils.clamp(
+        ((cIdx + rowOffset + (rng() - 0.5) * 0.25) / Math.max(1, cols)) * 2 - 1,
+        -0.99,
+        0.99
+      );
 
-    const quat = new THREE.Quaternion();
-    orientToSurface(_tanU, _tanV, _normal, (rng() - 0.5) * 0.25, quat);
+      const budPos = new THREE.Vector3();
+      const budQuat = new THREE.Quaternion();
+      const openPos = new THREE.Vector3();
+      const openQuat = new THREE.Quaternion();
+      const twist = (rng() - 0.5) * 0.14;
 
-    const layerT = petalIdx / (centerPetalCount - 1);
-    const color = new THREE.Color();
-    // Deep velvety crimson at base, glowing blush pink at upper rim
-    _tmpColor.copy(COL_DARK_CRIMSON).lerp(COL_ROSE_PRIMARY, Math.pow(v, 1.1));
-    color.copy(_tmpColor).lerp(COL_ROSE_BLUSH, Math.pow(v, 3.0) * (0.45 + 0.4 * layerT));
-    color.offsetHSL((rng() - 0.5) * 0.015, (rng() - 0.5) * 0.05, (rng() - 0.5) * 0.05);
+      samplePetalSurfaceFrame(u, v, p, centerPetals, true, petalSeed, 0, twist, budPos, budQuat);
+      samplePetalSurfaceFrame(u, v, p, centerPetals, true, petalSeed, 1, twist, openPos, openQuat);
 
-    points[writeIdx++] = {
-      position: pos,
-      quaternion: quat,
-      color,
-      partId: 0,
-      layerOrder: layerT * 0.28,
-      scaleWeight: 0.74 + rng() * 0.34,
-    };
+      const color = new THREE.Color();
+      _tmpColor.copy(COL_DEEP_CRIMSON).lerp(COL_ROSE_CORE, Math.pow(v, 0.95));
+      color.copy(_tmpColor).lerp(COL_ROSE_BLUSH, Math.pow(v, 2.4) * (0.45 + 0.4 * layerT));
+      color.offsetHSL((rng() - 0.5) * 0.015, (rng() - 0.5) * 0.05, (rng() - 0.5) * 0.04);
+
+      points[writeIdx++] = {
+        budPosition: budPos,
+        budQuaternion: budQuat,
+        openPosition: openPos,
+        openQuaternion: openQuat,
+        color,
+        partId: 0,
+        layerOrder: layerT * 0.26,
+        scaleWeight: 0.72 + rng() * 0.28,
+      };
+    }
   }
 
   // --------------------------------------------------------------------------
-  // 2. LAYERED SCULPTURAL PETALS (36 overlapping petals — 13,600 instances)
+  // 2. WOVEN SCULPTURAL PETALS (38 layered petals — 14,200 instances)
   // --------------------------------------------------------------------------
-  const outerPetalCount = 36;
-  for (let i = 0; i < ROSE_COUNTS.petals; i++) {
-    // Distribute slightly more particles to larger outer petals for uniform visual density
-    const tPetal = Math.pow(rng(), 0.86);
-    const petalIdx = Math.min(outerPetalCount - 1, Math.floor(tPetal * outerPetalCount));
-    const layerT = petalIdx / (outerPetalCount - 1);
-    const petalSeed = ((petalIdx * 53 + 17) % 100) / 100;
+  const outerPetals = 38;
+  // Weight particle count slightly higher for larger outer petals so weave density stays uniform
+  const rawWeights: number[] = [];
+  let totalW = 0;
+  for (let p = 0; p < outerPetals; p++) {
+    const w = 0.72 + (p / (outerPetals - 1)) * 0.65;
+    rawWeights.push(w);
+    totalW += w;
+  }
 
-    // Sample surface with subtle margin emphasis so petal curves stay sharp
-    const edgePick = rng();
-    let u = rng() * 2 - 1;
-    let v = Math.pow(rng(), 0.72);
-    if (edgePick < 0.32) {
-      v = 0.76 + rng() * 0.24;
-    } else if (edgePick < 0.44) {
-      u = (rng() < 0.5 ? -1 : 1) * (0.78 + rng() * 0.22);
+  let allocated = 0;
+  for (let p = 0; p < outerPetals; p++) {
+    const countForThis =
+      p === outerPetals - 1
+        ? ROSE_COUNTS.petals - allocated
+        : Math.round((rawWeights[p] / totalW) * ROSE_COUNTS.petals);
+    allocated += countForThis;
+
+    const layerT = p / (outerPetals - 1);
+    const petalSeed = ((p * 53 + 17) % 100) / 100;
+
+    // Structured calligraphic rings across each petal give the iconic lacy woven look
+    const rows = Math.round(16 + layerT * 8);
+    const cols = Math.ceil(countForThis / rows);
+
+    for (let k = 0; k < countForThis; k++) {
+      const rIdx = Math.floor(k / cols);
+      const cIdx = k % cols;
+      // Bias slightly toward upper rim for crisp layered silhouettes
+      const vNorm = (rIdx + 0.35 + rng() * 0.38) / rows;
+      const v = THREE.MathUtils.clamp(Math.pow(vNorm, 0.88), 0.03, 0.995);
+      const rowShift = (rIdx % 2) * 0.5;
+      const u = THREE.MathUtils.clamp(
+        ((cIdx + rowShift + (rng() - 0.5) * 0.22) / Math.max(1, cols)) * 2 - 1,
+        -0.995,
+        0.995
+      );
+
+      const budPos = new THREE.Vector3();
+      const budQuat = new THREE.Quaternion();
+      const openPos = new THREE.Vector3();
+      const openQuat = new THREE.Quaternion();
+      const twist = (rng() - 0.5) * 0.12;
+
+      samplePetalSurfaceFrame(u, v, p, outerPetals, false, petalSeed, 0, twist, budPos, budQuat);
+      samplePetalSurfaceFrame(u, v, p, outerPetals, false, petalSeed, 1, twist, openPos, openQuat);
+
+      const color = new THREE.Color();
+      _tmpColor.copy(COL_DEEP_CRIMSON).lerp(COL_ROSE_CORE, Math.min(1, v * 1.1));
+      if (v > 0.58) {
+        const rimT = (v - 0.58) / 0.42;
+        const rimTarget = p % 3 === 0 ? COL_DUSTY_ROSE : COL_ROSE_WARM;
+        _tmpColor.lerp(rimTarget, rimT * 0.72);
+        _tmpColor.lerp(COL_ROSE_BLUSH, Math.pow(rimT, 1.8) * (0.4 + layerT * 0.42));
+      }
+      if (v > 0.91) {
+        _tmpColor.lerp(COL_CREAM_BLUSH, 0.42);
+      }
+      color.copy(_tmpColor);
+      color.offsetHSL((rng() - 0.5) * 0.018, (rng() - 0.5) * 0.05, (rng() - 0.5) * 0.05);
+
+      points[writeIdx++] = {
+        budPosition: budPos,
+        budQuaternion: budQuat,
+        openPosition: openPos,
+        openQuaternion: openQuat,
+        color,
+        partId: 1,
+        layerOrder: 0.26 + layerT * 0.74,
+        scaleWeight: 0.8 + layerT * 0.24 + rng() * 0.2,
+      };
     }
-
-    const pos = new THREE.Vector3();
-    evalPetalPoint(u, v, petalIdx, outerPetalCount, false, petalSeed, pos);
-
-    const eps = 0.015;
-    evalPetalPoint(Math.min(1, u + eps), v, petalIdx, outerPetalCount, false, petalSeed, _pu);
-    evalPetalPoint(u, Math.min(1, v + eps), petalIdx, outerPetalCount, false, petalSeed, _pv);
-    _tanU.subVectors(_pu, pos);
-    _tanV.subVectors(_pv, pos);
-    _normal.crossVectors(_tanU, _tanV);
-    if (_normal.lengthSq() < 1e-8) _normal.set(0, 1, 0);
-
-    const quat = new THREE.Quaternion();
-    orientToSurface(_tanU, _tanV, _normal, (rng() - 0.5) * 0.22, quat);
-
-    const color = new THREE.Color();
-    // Base crimson -> vibrant rose -> luminous dusty pink / soft blush rim
-    _tmpColor.copy(COL_DEEP_CRIMSON).lerp(COL_ROSE_PRIMARY, Math.min(1, v * 1.15));
-    if (v > 0.65) {
-      const rimT = (v - 0.65) / 0.35;
-      const tipHue = petalIdx % 3 === 0 ? COL_DUSTY_PINK : COL_ROSE_WARM;
-      _tmpColor.lerp(tipHue, rimT * 0.75);
-      _tmpColor.lerp(COL_ROSE_BLUSH, Math.pow(rimT, 2.0) * (0.35 + layerT * 0.45));
-    }
-    color.copy(_tmpColor);
-    color.offsetHSL((rng() - 0.5) * 0.02, (rng() - 0.5) * 0.06, (rng() - 0.5) * 0.06);
-
-    points[writeIdx++] = {
-      position: pos,
-      quaternion: quat,
-      color,
-      partId: 1,
-      layerOrder: 0.28 + layerT * 0.72,
-      scaleWeight: 0.82 + layerT * 0.26 + rng() * 0.24,
-    };
   }
 
   // --------------------------------------------------------------------------
-  // 3. SEPALS / CALYX (5 pointed green sepals cradling bloom base — 1,000)
+  // 3. SEPALS / CALYX (5 pointed green sepals cradling bloom base — 900)
   // --------------------------------------------------------------------------
   const sepalCount = 5;
   for (let i = 0; i < ROSE_COUNTS.sepals; i++) {
     const sIdx = i % sepalCount;
     const baseAngle = (sIdx / sepalCount) * Math.PI * 2 + 0.35;
-    const v = Math.pow(rng(), 0.75); // 0=base at receptacle, 1=pointed tip
-    const halfWidth = 0.26 * Math.sin(Math.PI * Math.pow(v, 0.55)) * (1 - v * 0.55);
+    const v = Math.pow(rng(), 0.75);
+    const halfWidth = 0.24 * Math.sin(Math.PI * Math.pow(v, 0.55)) * (1 - v * 0.55);
     const u = (rng() * 2 - 1) * halfWidth;
 
-    const r = 0.24 + v * 1.38;
-    const y = FLOWER_CENTER_Y - 0.52 - Math.pow(v, 1.35) * 0.55 + Math.sin(v * Math.PI) * 0.16;
-    const theta = baseAngle + u * 0.38;
+    // Sepals hug bud slightly tighter before opening slightly
+    const evalSepal = (bloomMix: number, outP: THREE.Vector3, outQ: THREE.Quaternion) => {
+      const r = 0.2 + v * THREE.MathUtils.lerp(0.85, 1.32, bloomMix);
+      const y =
+        FLOWER_BASE_Y -
+        0.02 +
+        THREE.MathUtils.lerp(0.55 * v, -0.45 * Math.pow(v, 1.3), bloomMix) +
+        Math.sin(v * Math.PI) * 0.12;
+      const theta = baseAngle + u * 0.38;
 
-    const pos = new THREE.Vector3(Math.cos(theta) * r, y, Math.sin(theta) * r);
+      outP.set(Math.cos(theta) * r, y, Math.sin(theta) * r);
+      _tanU.set(-Math.sin(theta), 0, Math.cos(theta));
+      _tanV.set(Math.cos(theta), THREE.MathUtils.lerp(0.6, -0.4 * v, bloomMix), Math.sin(theta)).normalize();
+      _normal.crossVectors(_tanU, _tanV).normalize();
+      orientToSurface(_tanU, _tanV, _normal, (rng() - 0.5) * 0.16, outQ);
+    };
 
-    _tanU.set(-Math.sin(theta), 0, Math.cos(theta));
-    _tanV.set(Math.cos(theta), -0.45 * v, Math.sin(theta)).normalize();
-    _normal.crossVectors(_tanU, _tanV).normalize();
-
-    const quat = new THREE.Quaternion();
-    orientToSurface(_tanU, _tanV, _normal, (rng() - 0.5) * 0.2, quat);
+    const budPos = new THREE.Vector3();
+    const budQuat = new THREE.Quaternion();
+    const openPos = new THREE.Vector3();
+    const openQuat = new THREE.Quaternion();
+    evalSepal(0, budPos, budQuat);
+    evalSepal(1, openPos, openQuat);
 
     const color = new THREE.Color().copy(COL_STEM_DEEP).lerp(COL_STEM_MID, v * 0.8);
-    if (v > 0.75) {
-      color.lerp(COL_STEM_LIGHT, (v - 0.75) * 2.5);
-    }
+    if (v > 0.72) color.lerp(COL_STEM_LIGHT, (v - 0.72) * 2.2);
     color.offsetHSL((rng() - 0.5) * 0.02, 0, (rng() - 0.5) * 0.05);
 
     points[writeIdx++] = {
-      position: pos,
-      quaternion: quat,
+      budPosition: budPos,
+      budQuaternion: budQuat,
+      openPosition: openPos,
+      openQuaternion: openQuat,
       color,
       partId: 2,
-      layerOrder: 0.15 + v * 0.2,
-      scaleWeight: 0.76 + rng() * 0.28,
+      layerOrder: 0.2 + v * 0.25,
+      scaleWeight: 0.75 + rng() * 0.26,
     };
   }
 
   // --------------------------------------------------------------------------
-  // 4. CURVED STEM + RECEPTACLE + THORNS (2,600 instances)
+  // 4. CURVED STEM + THORNS (2,386 instances)
   // --------------------------------------------------------------------------
   const stemCurve = createStemCurve();
-  const thornTs = [0.22, 0.44, 0.64, 0.82];
+  const thornTs = [0.22, 0.44, 0.65, 0.84];
   const thornAngles = [0.4, 2.5, -1.2, 1.6];
 
   for (let i = 0; i < ROSE_COUNTS.stem; i++) {
-    const isThorn = i >= ROSE_COUNTS.stem - 120;
+    const isThorn = i >= ROSE_COUNTS.stem - 100;
     if (isThorn) {
       const thornIdx = i % thornTs.length;
       const t = thornTs[thornIdx];
       const basePos = stemCurve.getPointAt(t);
       const tangent = stemCurve.getTangentAt(t).normalize();
-      const refUp = new THREE.Vector3(1, 0, 0);
-      const side = new THREE.Vector3().crossVectors(tangent, refUp).normalize();
+      const side = new THREE.Vector3().crossVectors(tangent, new THREE.Vector3(1, 0, 0)).normalize();
       const binorm = new THREE.Vector3().crossVectors(side, tangent).normalize();
       const ang = thornAngles[thornIdx];
       const radialDir = side.clone().multiplyScalar(Math.cos(ang)).addScaledVector(binorm, Math.sin(ang));
 
-      const k = rng(); // 0=base of thorn, 1=tip
+      const k = rng();
       const thornPos = basePos
         .clone()
-        .addScaledVector(radialDir, 0.12 + k * 0.24)
+        .addScaledVector(radialDir, 0.12 + k * 0.22)
         .addScaledVector(tangent, -k * 0.08 + (rng() - 0.5) * 0.04 * (1 - k));
-      thornPos.addScaledVector(binorm, (rng() - 0.5) * 0.04 * (1 - k));
-
       const quat = new THREE.Quaternion();
       orientToSurface(radialDir, tangent, binorm, 0, quat);
       const color = new THREE.Color().copy(COL_STEM_DEEP).lerp(COL_ROSE_BLUSH, k * 0.35);
 
       points[writeIdx++] = {
-        position: thornPos,
-        quaternion: quat,
+        budPosition: thornPos,
+        budQuaternion: quat.clone(),
+        openPosition: thornPos.clone(),
+        openQuaternion: quat,
         color,
         partId: 3,
         layerOrder: t,
-        scaleWeight: 0.65 + (1 - k) * 0.2,
+        scaleWeight: 0.66 + (1 - k) * 0.2,
       };
       continue;
     }
 
-    const t = Math.pow(rng(), 0.96); // 0=top receptacle, 1=bottom stem tip
+    const t = Math.pow(rng(), 0.96);
     const spine = stemCurve.getPointAt(t);
     const tangent = stemCurve.getTangentAt(t).normalize();
-
     const ref = Math.abs(tangent.x) < 0.8 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 0, 1);
     const orthoA = new THREE.Vector3().crossVectors(tangent, ref).normalize();
     const orthoB = new THREE.Vector3().crossVectors(orthoA, tangent).normalize();
 
-    // Receptacle flare near t=0, slender stem below
     const receptacleBulge = t < 0.09 ? Math.sin((t / 0.09) * Math.PI) * 0.16 : 0;
-    const radius = 0.145 - t * 0.035 + receptacleBulge;
+    const radius = 0.14 - t * 0.03 + receptacleBulge;
     const phi = rng() * Math.PI * 2;
 
     const normal = orthoA
@@ -388,46 +479,46 @@ export function generateRosePoints(): SampledRosePoint[] {
     const tanU = new THREE.Vector3().crossVectors(normal, tangent).normalize();
 
     const quat = new THREE.Quaternion();
-    orientToSurface(tanU, tangent, normal, (rng() - 0.5) * 0.25, quat);
+    orientToSurface(tanU, tangent, normal, (rng() - 0.5) * 0.22, quat);
 
     const color = new THREE.Color();
     color.copy(COL_STEM_DEEP).lerp(COL_STEM_MID, 0.35 + 0.5 * Math.sin(phi * 2 + t * 5));
-    if (rng() < 0.18) {
-      color.lerp(COL_STEM_LIGHT, 0.45);
-    }
+    if (rng() < 0.2) color.lerp(COL_STEM_LIGHT, 0.45);
     color.offsetHSL((rng() - 0.5) * 0.015, 0, (rng() - 0.5) * 0.05);
 
     points[writeIdx++] = {
-      position: pos,
-      quaternion: quat,
+      budPosition: pos,
+      budQuaternion: quat.clone(),
+      openPosition: pos.clone(),
+      openQuaternion: quat,
       color,
       partId: 3,
       layerOrder: t,
-      scaleWeight: 0.72 + rng() * 0.28,
+      scaleWeight: 0.72 + rng() * 0.26,
     };
   }
 
   // --------------------------------------------------------------------------
-  // 5. TWO ORGANIC SERRATED VEINED LEAVES (2,586 instances)
+  // 5. TWO ORGANIC SERRATED VEINED LEAVES (2,300 instances)
   // --------------------------------------------------------------------------
   const leafConfigs = [
     {
-      count: 1340,
-      stemT: 0.36, // upper-left leaf
+      count: 1180,
+      stemT: 0.36,
       yaw: Math.PI * 0.92,
-      pitch: 0.34,
-      roll: 0.22,
-      length: 2.15,
-      width: 1.05,
+      pitch: 0.32,
+      roll: 0.2,
+      length: 2.1,
+      width: 1.02,
     },
     {
-      count: 1246,
-      stemT: 0.58, // lower-right leaf
+      count: 1120,
+      stemT: 0.58,
       yaw: -Math.PI * 0.14,
-      pitch: 0.42,
-      roll: -0.24,
-      length: 1.95,
-      width: 0.95,
+      pitch: 0.4,
+      roll: -0.22,
+      length: 1.9,
+      width: 0.94,
     },
   ];
 
@@ -438,16 +529,14 @@ export function generateRosePoints(): SampledRosePoint[] {
 
     for (let i = 0; i < cfg.count; i++) {
       const mode = rng();
-      let v = Math.pow(rng(), 0.85); // 0=petiole base, 1=tip
-      let u = rng() * 2 - 1; // -1..1 across leaf width
+      let v = Math.pow(rng(), 0.85);
+      let u = rng() * 2 - 1;
       let isVein = false;
 
-      if (mode < 0.1) {
-        // Petiole + central midrib vein
-        u = (rng() - 0.5) * 0.06;
+      if (mode < 0.12) {
+        u = (rng() - 0.5) * 0.05;
         isVein = true;
-      } else if (mode < 0.24) {
-        // Lateral diagonal veins (5 pairs)
+      } else if (mode < 0.26) {
         const pairIdx = Math.floor(rng() * 5);
         const sideSign = rng() < 0.5 ? -1 : 1;
         const veinStartV = 0.22 + pairIdx * 0.14;
@@ -456,34 +545,29 @@ export function generateRosePoints(): SampledRosePoint[] {
         u = sideSign * s * 0.86;
         isVein = true;
       } else if (mode < 0.44) {
-        // Serrated margin edge emphasis
         v = 0.18 + rng() * 0.81;
         u = (rng() < 0.5 ? -1 : 1) * (0.86 + rng() * 0.14);
       } else {
         v = 0.15 + rng() * 0.84;
       }
 
-      // Leaf blade width profile (petiole for v < 0.16, ovate blade for v >= 0.16)
       let halfW = 0.04;
       if (v >= 0.15) {
         const bv = (v - 0.15) / 0.85;
         const ovate = Math.sin(Math.PI * Math.pow(bv, 0.72));
-        // Serrated teeth along outer margin
         const serration = 1.0 + 0.075 * Math.pow(Math.abs(u), 2.0) * Math.sin(bv * Math.PI * 16.0);
         halfW = cfg.width * 0.5 * ovate * serration + 0.025;
       }
 
       const localX = v * cfg.length;
       const localZ = u * halfW;
-      // Natural V-fold along midrib + graceful downward arch toward tip
       const foldY = Math.abs(u) * 0.14 * (v > 0.15 ? 1 : 0);
-      const droopY = -0.38 * Math.pow(v, 2.0) + 0.12 * Math.sin(v * Math.PI);
+      const droopY = -0.36 * Math.pow(v, 2.0) + 0.11 * Math.sin(v * Math.PI);
       const localY = foldY + droopY;
 
       _p0.set(localX, localY, localZ).applyQuaternion(leafQuat).add(attach);
 
-      // Compute surface tangent frame in leaf local space
-      const vDir = new THREE.Vector3(1, -0.76 * v + 0.12 * Math.PI * Math.cos(v * Math.PI), 0).normalize();
+      const vDir = new THREE.Vector3(1, -0.72 * v + 0.11 * Math.PI * Math.cos(v * Math.PI), 0).normalize();
       const uDir = new THREE.Vector3(0, u >= 0 ? 0.14 : -0.14, 1).normalize();
       const nDir = new THREE.Vector3().crossVectors(uDir, vDir).normalize();
 
@@ -492,26 +576,26 @@ export function generateRosePoints(): SampledRosePoint[] {
       nDir.applyQuaternion(leafQuat);
 
       const quat = new THREE.Quaternion();
-      orientToSurface(uDir, vDir, nDir, (rng() - 0.5) * 0.18, quat);
+      orientToSurface(uDir, vDir, nDir, (rng() - 0.5) * 0.16, quat);
 
       const color = new THREE.Color();
       if (isVein) {
         color.copy(COL_STEM_MID).lerp(COL_STEM_LIGHT, 0.55 + rng() * 0.3);
       } else {
         color.copy(COL_STEM_DEEP).lerp(COL_STEM_MID, 0.35 + v * 0.45);
-        if (Math.abs(u) > 0.82) {
-          color.lerp(COL_STEM_LIGHT, 0.38);
-        }
+        if (Math.abs(u) > 0.82) color.lerp(COL_STEM_LIGHT, 0.38);
       }
       color.offsetHSL((rng() - 0.5) * 0.015, 0, (rng() - 0.5) * 0.05);
 
       points[writeIdx++] = {
-        position: _p0.clone(),
-        quaternion: quat,
+        budPosition: _p0.clone(),
+        budQuaternion: quat.clone(),
+        openPosition: _p0.clone(),
+        openQuaternion: quat,
         color,
         partId: 4,
         layerOrder: cfg.stemT + v * 0.25,
-        scaleWeight: isVein ? 0.68 + rng() * 0.2 : 0.78 + rng() * 0.28,
+        scaleWeight: isVein ? 0.68 + rng() * 0.18 : 0.78 + rng() * 0.25,
       };
     }
   }

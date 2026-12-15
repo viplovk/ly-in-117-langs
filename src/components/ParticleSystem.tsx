@@ -53,62 +53,53 @@ const VERTEX_SHADER = /* glsl */ `
     float partGroup = aMeta.z;
     float layerOrder = aMeta.w;
 
-    // 1. Staggered Scatter -> Stem progress
+    // 1. SCATTER -> COMBINED BUD & STEM
     float stemDelay = partGroup < 0.5
-      ? layerOrder * 0.34 + seed * 0.14
-      : 0.16 + layerOrder * 0.38 + seed * 0.18;
-    float stemT = clamp((uStemProgress - stemDelay * 0.52) / (1.0 - stemDelay * 0.52), 0.0, 1.0);
+      ? layerOrder * 0.25 + seed * 0.14
+      : 0.08 + layerOrder * 0.34 + seed * 0.18;
+    float stemT = clamp((uStemProgress - stemDelay * 0.45) / (1.0 - stemDelay * 0.45), 0.0, 1.0);
     stemT = easeInOutCubic(stemT);
 
-    // 2. Staggered Stem -> Flower bloom progress (center heart opens first, outer petals unfurl)
-    float bloomDelay = partGroup < 0.5 ? 0.0 : (layerOrder * 0.54 + seed * 0.12);
-    float bloomT = clamp((uBloomProgress - bloomDelay) / max(0.28, 1.0 - bloomDelay * 0.85), 0.0, 1.0);
+    // 2. COMBINED BUD -> PETALS OPENING OUTWARD (outer petals peel open first, revealing inner layers)
+    float bloomDelay = partGroup < 0.5 ? 0.0 : ((1.0 - layerOrder) * 0.42 + seed * 0.08);
+    float bloomT = clamp((uBloomProgress - bloomDelay) / max(0.32, 1.0 - bloomDelay * 0.78), 0.0, 1.0);
     bloomT = easeInOutCubic(bloomT);
 
-    // Position interpolation
+    // Smooth horizontal/radial convergence into closed upright bud & stem
     vec3 pos1 = mix(aScatterPos, aStemPos, stemT);
-    // Gentle inward spiral swirl during Scatter -> Stem transition
-    float stemSwirl = sin(stemT * 3.14159265) * (partGroup < 0.5 ? 0.85 : 1.45);
-    float swirlAngle = stemT * 2.2 + seed * 6.28318;
-    pos1.x += cos(swirlAngle) * stemSwirl * 0.35;
-    pos1.z += sin(swirlAngle) * stemSwirl * 0.35;
+    float convergeArc = sin(stemT * 3.14159265) * 0.65;
+    float swirlAngle = stemT * 1.4 + seed * 6.28318;
+    pos1.x += cos(swirlAngle) * convergeArc * 0.25;
+    pos1.z += sin(swirlAngle) * convergeArc * 0.25;
 
+    // Smooth radial petal unfolding from closed bud to wide open rose
     vec3 pos = mix(pos1, aFlowerPos, bloomT);
-    // Delicate outward spiral unfolding during bloom
     if (partGroup >= 0.5) {
-      float bloomArc = sin(bloomT * 3.14159265) * (0.45 + layerOrder * 0.65);
-      float bAng = bloomT * 1.8 + layerOrder * 4.2;
-      pos.x += cos(bAng) * bloomArc * 0.25;
-      pos.y += sin(bloomT * 3.14159265) * 0.24;
-      pos.z += sin(bAng) * bloomArc * 0.25;
+      // Subtle graceful lift as petals hinge outward
+      pos.y += sin(bloomT * 3.14159265) * (0.08 + layerOrder * 0.18);
     }
 
-    // Quaternion interpolation
     vec4 q1 = nlerpQuat(aScatterQuat, aStemQuat, stemT);
     vec4 q = nlerpQuat(q1, aFlowerQuat, bloomT);
 
-    // Subtle organic breathing & living micro-motion
+    // Subtle organic breathing
     float phase = seed * 6.2831853;
-    float floatAmp = mix(0.28, 0.018, stemT);
+    float floatAmp = mix(0.18, 0.014, stemT);
     pos.x += sin(uTime * 0.42 + phase) * floatAmp;
-    pos.y += cos(uTime * 0.36 + phase * 1.3) * floatAmp * 0.85;
+    pos.y += cos(uTime * 0.36 + phase * 1.3) * floatAmp * 0.8;
     pos.z += sin(uTime * 0.31 + phase * 0.7) * floatAmp;
 
-    // Gentle petal breathing once bloomed
-    if (partGroup >= 0.5 && bloomT > 0.2) {
-      float breath = sin(uTime * 0.85 + layerOrder * 3.5 + phase * 0.4) * 0.022 * bloomT * (0.35 + layerOrder);
+    if (partGroup >= 0.5 && bloomT > 0.25) {
+      float breath = sin(uTime * 0.8 + layerOrder * 3.2 + phase * 0.35) * 0.018 * bloomT * (0.3 + layerOrder);
       vec2 radialXZ = normalize(pos.xz + vec2(0.0001));
       pos.xz += radialXZ * breath;
-      pos.y += cos(uTime * 0.72 + phase) * 0.012 * bloomT;
     }
 
-    // Highlight check
     float isSelected = step(abs(aInstanceId - uSelectedId), 0.25);
     float isHovered = step(abs(aInstanceId - uHoverId), 0.25);
     float highlight = max(isSelected, isHovered * 0.85);
 
-    // Scale quad (PlaneGeometry(2,1) -> 2:1 cell aspect)
-    float scatterScaleBoost = mix(1.22, 1.0, stemT);
+    float scatterScaleBoost = mix(1.24, 1.0, stemT);
     float finalScale = baseScale * scatterScaleBoost * (1.0 + highlight * 0.48);
     vec3 localPos = position * finalScale;
     vec3 worldOffset = rotateByQuat(localPos, q);
@@ -119,19 +110,17 @@ const VERTEX_SHADER = /* glsl */ `
 
     vUv = aUvRect.xy + uv * aUvRect.zw;
 
-    // Color transitions from misty ivory-rose in scatter to vivid sculpted rose/emerald
-    vec3 scatterTint = mix(vec3(0.86, 0.78, 0.84), aColor, 0.35 + uScatterGlow * 0.35);
-    vColor = mix(scatterTint, aColor, smoothstep(0.08, 0.85, max(stemT * (1.0 - partGroup * 0.5), bloomT)));
+    vec3 scatterTint = mix(vec3(0.92, 0.82, 0.88), aColor, 0.45 + uScatterGlow * 0.35);
+    vColor = mix(scatterTint, aColor, smoothstep(0.05, 0.75, max(stemT, bloomT)));
 
     float camDist = -mvPosition.z;
     vDepth = camDist;
     vHighlight = highlight;
     vPartGroup = partGroup;
 
-    // Smooth distance attenuation + stage brightness
-    float nearFade = smoothstep(0.18, 0.55, camDist);
-    float farFade = 1.0 - smoothstep(18.0, 34.0, camDist);
-    float scatterVisibility = mix(0.42 + uScatterGlow * 0.48, 0.96, max(stemT, bloomT));
+    float nearFade = smoothstep(0.18, 0.5, camDist);
+    float farFade = 1.0 - smoothstep(19.0, 35.0, camDist);
+    float scatterVisibility = mix(0.55 + uScatterGlow * 0.38, 0.94, max(stemT, bloomT));
     vAlpha = nearFade * farFade * scatterVisibility;
   }
 `;
@@ -139,7 +128,6 @@ const VERTEX_SHADER = /* glsl */ `
 const FRAGMENT_SHADER = /* glsl */ `
   uniform sampler2D uAtlas;
   uniform float uBloomProgress;
-  uniform float uTime;
 
   varying vec2 vUv;
   varying vec3 vColor;
@@ -151,19 +139,16 @@ const FRAGMENT_SHADER = /* glsl */ `
   void main() {
     vec4 tex = texture2D(uAtlas, vUv);
 
-    // Crisp glyph alpha edge so phrases remain sharp up close without blur
-    float alpha = smoothstep(0.08, 0.52, tex.a) * vAlpha;
+    float alpha = smoothstep(0.08, 0.48, tex.a) * vAlpha;
     if (alpha < 0.025) discard;
 
-    // Subtle emissive luminosity stronger on petals and highlighted text
-    float closeSharp = 1.0 - smoothstep(1.5, 6.0, vDepth);
-    float emissiveBoost = mix(1.12, 1.38, vPartGroup) + uBloomProgress * 0.16;
+    float closeSharp = 1.0 - smoothstep(1.4, 5.5, vDepth);
+    float emissiveBoost = mix(1.14, 1.36, vPartGroup) + uBloomProgress * 0.14;
     vec3 litColor = vColor * emissiveBoost;
 
-    // Warm ivory-pink highlight when selected/hovered or inspected very close
-    vec3 highlightTint = vec3(1.0, 0.92, 0.95) * 1.65;
+    vec3 highlightTint = vec3(1.0, 0.93, 0.96) * 1.65;
     litColor = mix(litColor, highlightTint, vHighlight * 0.85);
-    litColor = mix(litColor, max(litColor, vec3(0.98, 0.86, 0.92)), closeSharp * 0.22);
+    litColor = mix(litColor, max(litColor, vec3(0.98, 0.88, 0.93)), closeSharp * 0.25);
 
     gl_FragColor = vec4(litColor * tex.rgb, alpha);
   }
@@ -193,7 +178,6 @@ export function ParticleSystem() {
 
   const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
 
-  // Build high-DPI atlas & deterministic 22,186 particle buffers once
   const { atlas, buffers, geometry, material } = useMemo(() => {
     const maxTex = gl.capabilities.maxTextureSize || 4096;
     const maxAniso = gl.capabilities.getMaxAnisotropy();
@@ -262,7 +246,6 @@ export function ParticleSystem() {
     });
   }, [atlas.resolution, isMobile, updateRenderTelemetry]);
 
-  // Cleanup GPU resources on unmount
   useEffect(() => {
     return () => {
       geometry.dispose();
@@ -271,7 +254,6 @@ export function ParticleSystem() {
     };
   }, [geometry, material, atlas]);
 
-  // Fast CPU position mirror matching the vertex shader interpolation for accurate picking
   const computeParticlePosition = (
     idx: number,
     stemP: number,
@@ -286,15 +268,15 @@ export function ParticleSystem() {
 
     const stemDelay =
       partGroup < 0.5
-        ? layerOrder * 0.34 + seed * 0.14
-        : 0.16 + layerOrder * 0.38 + seed * 0.18;
+        ? layerOrder * 0.25 + seed * 0.14
+        : 0.08 + layerOrder * 0.34 + seed * 0.18;
     const stemT = easeInOutCubicJS(
-      Math.max(0, Math.min(1, (stemP - stemDelay * 0.52) / (1.0 - stemDelay * 0.52)))
+      Math.max(0, Math.min(1, (stemP - stemDelay * 0.45) / (1.0 - stemDelay * 0.45)))
     );
 
-    const bloomDelay = partGroup < 0.5 ? 0 : layerOrder * 0.54 + seed * 0.12;
+    const bloomDelay = partGroup < 0.5 ? 0 : (1.0 - layerOrder) * 0.42 + seed * 0.08;
     const bloomT = easeInOutCubicJS(
-      Math.max(0, Math.min(1, (bloomP - bloomDelay) / Math.max(0.28, 1.0 - bloomDelay * 0.85)))
+      Math.max(0, Math.min(1, (bloomP - bloomDelay) / Math.max(0.32, 1.0 - bloomDelay * 0.78)))
     );
 
     const x1 = buffers.scatterPos[i3] + (buffers.stemPos[i3] - buffers.scatterPos[i3]) * stemT;
@@ -329,7 +311,6 @@ export function ParticleSystem() {
       const along = _diff.dot(rayDir);
       if (along < 0.35 || along > 26.0) continue;
 
-      // Squared perpendicular distance to camera ray
       const perpSq = _diff.lengthSq() - along * along;
       const adaptiveThreshold = maxPerpDist * (0.45 + along * 0.08);
       if (perpSq > adaptiveThreshold * adaptiveThreshold) continue;
@@ -372,7 +353,7 @@ export function ParticleSystem() {
 
   const handleClick = (e: ThreeEvent<MouseEvent>) => {
     if (!hasEntered) return;
-    if (e.delta > 6) return; // Ignore orbit drags
+    if (e.delta > 6) return;
     _rayOrigin.copy(e.ray.origin);
     _rayDir.copy(e.ray.direction).normalize();
     const hit = findNearestToRay(_rayOrigin, _rayDir, 0.42);
@@ -393,7 +374,6 @@ export function ParticleSystem() {
     material.uniforms.uSelectedId.value = selectedPhrase ? selectedPhrase.instanceIndex : -1;
     material.uniforms.uHoverId.value = hoveredPhrase ? hoveredPhrase.instanceIndex : -1;
 
-    // When zoomed in very close without a pointer hover, gently detect the phrase in front of camera
     if (hasEntered && !selectedPhrase) {
       const now = performance.now();
       if (now - lastFocusCheckRef.current > 240) {
